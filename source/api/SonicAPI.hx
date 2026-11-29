@@ -147,6 +147,7 @@ class SonicAPI
         if (!S3.loaded || !validKey(player)) return fail("Progress is unavailable or player is invalid");
         S3.setPlayer(player);
         lastError = "";
+        EventBus.emit("player.changed", {player: player});
         return true;
     }
 
@@ -160,6 +161,7 @@ class SonicAPI
         if (!S3.loaded || !validKey(level)) return fail("Progress is unavailable or level is invalid");
         S3.unlockLevel(level);
         lastError = "";
+        EventBus.emit("level.unlocked", {level: level});
         return true;
     }
 
@@ -168,6 +170,7 @@ class SonicAPI
         if (!S3.loaded || !validKey(level)) return fail("Progress is unavailable or level is invalid");
         S3.completeLevel(level, score, rings);
         lastError = "";
+        EventBus.emit("level.completed", {level: level, score: score, rings: rings});
         return true;
     }
 
@@ -202,6 +205,58 @@ class SonicAPI
     public static function hasAllEmeralds():Bool
     {
         return S3.loaded && S3.hasAllEmeralds();
+    }
+
+    public static function setLives(amount:Int):Bool
+    {
+        if (!S3.loaded || amount < 0) return fail("Progress is unavailable or lives amount is invalid");
+        S3.setLives(amount);
+        lastError = "";
+        return true;
+    }
+
+    public static function isLevelCompleted(level:String):Bool
+    {
+        return S3.loaded && validKey(level) && S3.isLevelCompleted(level);
+    }
+
+    public static function collectEmerald(id:Int):Bool
+    {
+        if (!S3.loaded || !S3.collectEmerald(id)) return fail("Progress is unavailable or emerald id is invalid (0-6)");
+        lastError = "";
+        EventBus.emit("emerald.collected", {id: id, total: S3.emeraldCount()});
+        return true;
+    }
+
+    public static function hasEmerald(id:Int):Bool
+    {
+        return S3.loaded && S3.hasEmerald(id);
+    }
+
+    public static function unlockCharacter(id:String):Bool
+    {
+        if (!S3.loaded || !validKey(id)) return fail("Progress is unavailable or character is invalid");
+        S3.unlockCharacter(id);
+        lastError = "";
+        return true;
+    }
+
+    public static function isCharacterUnlocked(id:String):Bool
+    {
+        return S3.loaded && validKey(id) && S3.isCharacterUnlocked(id);
+    }
+
+    public static function resetProgress(saveImmediately:Bool = true):Bool
+    {
+        if (!S3.loaded) return fail("Progress has not been initialized");
+        var success = S3.reset(saveImmediately);
+        lastError = success ? "" : S3.lastError;
+        return success;
+    }
+
+    public static function getLastError():String
+    {
+        return lastError;
     }
 
     public static function saveProgress():Bool

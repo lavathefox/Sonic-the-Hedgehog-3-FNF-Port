@@ -92,7 +92,7 @@ jobs:
       - name: Apply HTML5 overrides
         run: |
           test -d source_html5 || { echo "::error::source_html5/ is missing from the repository"; exit 1; }
-          cp -a source_html5/. source/
+          cp -a source_html5/. source/funkin/
           echo "Overrides applied:"; (cd source_html5 && find . -type f)
 
       - name: Build HTML5

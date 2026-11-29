@@ -52,6 +52,7 @@
 
     <!-- HTML5: the source_html5 classpath overrides browser-incompatible classes. -->
     <classpath name="source" />
+    <classpath name="source/funkin" />
     <classpath name="source_html5" if="html5" />
     <window width="959" height="670" fps="60" background="#000000" hardware="true" vsync="false" allow-high-dpi="true" />
     <window if="html5" resizable="true" fullscreen="false" />

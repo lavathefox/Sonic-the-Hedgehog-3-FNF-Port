@@ -685,7 +685,6 @@ class GensFrame extends Sprite
 			if (hz > 0 && draw > hz) draw = hz;
 		}
 		if (draw < 10) draw = 10;
-		FlxG.drawFramerate = Std.int(Math.min(draw, FlxG.updateFramerate));
 		FlxG.updateFramerate = upd;
 		FlxG.drawFramerate = draw;
 	}
@@ -2491,14 +2490,21 @@ class GensFrame extends Sprite
 	static function sameHead(a:String, b:String, n:Int):Bool
 	{
 		var fa = File.read(a, true);
-		var fb = File.read(b, true);
-		var ba = Bytes.alloc(n);
-		var bb = Bytes.alloc(n);
-		var la = fa.readBytes(ba, 0, n);
-		var lb = fb.readBytes(bb, 0, n);
+		var fb:sys.io.FileInput = null;
+		var ok = false;
+		try
+		{
+			fb = File.read(b, true);
+			var ba = Bytes.alloc(n);
+			var bb = Bytes.alloc(n);
+			var la = fa.readBytes(ba, 0, n);
+			var lb = fb.readBytes(bb, 0, n);
+			ok = la == lb && ba.compare(bb) == 0;
+		}
+		catch (e:Dynamic) {}
 		fa.close();
-		fb.close();
-		return la == lb && ba.compare(bb) == 0;
+		if (fb != null) fb.close();
+		return ok;
 	}
 }
 

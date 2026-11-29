@@ -1,266 +1,166 @@
 local stageMode = 'normal'
-
 local allowRuntimeSwitch = true
-
-local showCollisions = true
+local showCollisions = false
 local countdownBlocked = true
+
+local worldWidth, killFloorY, groundDepth = 17240, 3000, 192
+
+local loopAuto = true
+local loopSnapToGround = true
+
+local islandTag, islandX, islandY = 'AgenIsland', 0, 0
+local islandFps = 12
+
+local charTag = ''
+
+local ringsFile = 'data/rings_stage.txt'
+local ringImagePrefixes = {'rings', 'angelstage/rings'}
+local ringScale = 1
+local ringSpawnRange, ringDespawnRange, ringSpawnsPerFrame = 1500, 2200, 2
 
 local fireDefaultY = 800
 
-local worldWidth = 17240
-local camLimitLeft = 0
-local camLimitRight = 17240
-
-local rampStartX = 189
-local rampEndX = 240
-local rampStartY = 232
-local rampEndY = 215
-local platformEndX = 582
-
-local descentStartX = 1522
-local descentLength = 154
-local descentStartY = 148
-local descentEndY = 180
-
-local descent2StartX = descentStartX + 194
-local descent2Length = 154
-local descent2StartY = descentEndY
-local descent2EndY = 250
-
-local col14X = 1980
-local col14Y = 215
-
-local col16X = 2123
-local col16Y = 245
-
-local descent3StartX = 2051
-local descent3Length = 119
-local descent3StartY = 212
-local descent3EndY = col16Y
-
-local curveRadius = 117
-local curveArcDeg = 70
-local curveSegments = 26
-local curveX = 2437
-local curveStartX = math.floor(curveX + curveRadius * math.sin(math.rad(curveArcDeg)) + 0.5)
-local curveCenterY = col16Y - curveRadius
-local curveEndX = curveStartX + math.floor(curveRadius * math.sin(math.rad(curveArcDeg)))
-
-local col18X, col18Y = 2665, 180
-local col19X, col19Y = 2867, 180
-local col20X, col20Y = 3007, 119
-local col21X, col21Y = 3257, 176
-
-local descent4StartX = col21X + 80
-local descent4Length = 120
-local descent4StartY = col21Y
-local descent4EndY = 240
-
-local col23X = descent4StartX + descent4Length
-local col23Y = 243
-local col23Width = 340
-
-local loopX = 1666
-local loopGroundY = 179
-local loopScale = 0.497
-local loopRadius = 200 * loopScale
-local loopThickness = 16
-local loopCenterY = loopGroundY - loopRadius
-
-local groundDepth = 192
-local killFloorY = 3000
-
-local islandTag = 'AgenIsland'
-local islandX = 0
-local islandY = -123
-
-local ringsFile = 'data/rings_angelisland.txt'
-local ringImagePrefixes = {'angelstage/rings', 'rings'}
-local ringIdleAnim = 'ringIdle'
-local ringEffectAnim = 'ringEffect'
-local ringIdleFps = 12
-local ringEffectFps = 24
-local ringScale = 1
-local ringSpawnRange = 1500
-local ringDespawnRange = 2200
-local ringSpawnsPerFrame = 2
-
-local fakerTag = 'sonicFaker'
-local fakerImage = 'characters/sonicFaker'
-local fakerIdleAnim = 'idle'
-local fakerLookAnim = 'look'
-local fakerFps = 24
-local fakerX = 3571
-local fakerY = 148
-local fakerOffsetY = 0
+local fakerTag, fakerImage = 'sonicFaker', 'characters/sonicFaker'
+local fakerX, fakerY, fakerOffsetY = 3571, nil, 0
 local cutsceneTriggerX = 3497
 local musicPitchDropTime = 3
-local cameraDriftX = 90
-local cameraDriftTime = 3
+local cameraDriftX, cameraDriftTime = 90, 3
 local lookToSongDelay = 2
 local normalCameraSpeed = 120
-
 local lockFlags = {'cantakeinputs', 'canmove', 'canjump', 'canroll'}
 local hideTailsOnSongStart = true
-local bfPosX = nil
-local bfPosY = nil
 local bfOffset = {-17, -45}
 local dadOffset = {0, 0}
-local debugPositions = false
 
-local bgFps = 12
-local bgMinZoom = 0.7
-local bgOrderStart = 0
+local bgFps, bgMinZoom, bgOrderStart = 12, 0.7, 0
 local bgLockY = true
-local bgMode = 'inverted'
+local bgOffsetY = 0
 
 local bgLayersNormal = {
-    {animated = true,  anim = 'aizIdle', tile = true, order = 1, scale = 0.1, x = 0, y = 200, scrollX = 0.00, scrollY = 0.00, drift = 0},
-    {animated = true,  anim = 'aizIdle', tile = true, order = 2, scale = 1, x = 0, y = 120, scrollX = 0.04, scrollY = 0.02, drift = -8},
-    {animated = false,                   tile = true, order = 3, scale = 1, x = 0, y = 235, scrollX = 0.12, scrollY = 0.05, drift = 0},
-    {animated = false,                   tile = true, order = 4, scale = 1, x = 0, y = 266, scrollX = 0.25, scrollY = 0.10, drift = 0},
-    {animated = false,                   tile = true, order = 5, scale = 1, x = 0, y = islandY, scrollX = 0.45, scrollY = 0.20, drift = 0},
-    {animated = false,                   tile = true, order = 6, scale = 1, x = 0, y = islandY, scrollX = 0.70, scrollY = 0.35, drift = 0},
-}
-
-local bgLayersInverted = {
-    {animated = true,  anim = 'aizIdle', tile = true, order = 6, scale = 1, x = 0, y = 215, scrollX = 0.60, scrollY = 0.35, drift = 0},
-    {animated = true,  anim = 'aizIdle', tile = true, order = 5, scale = 1, x = 0, y = 220, scrollX = 0.45, scrollY = 0.20, drift = 0},
-    {animated = false,                   tile = true, order = 4, scale = 1, x = 0, y = 220, scrollX = 0.42, scrollY = 0.10, drift = 0},
-    {animated = false,                   tile = true, order = 3, scale = 1, x = 0, y = 220, scrollX = 0.37, scrollY = 0.05, drift = 0},
-    {animated = false,                   tile = true, order = 2, scale = 1, x = 0, y = 220, scrollX = 0.30, scrollY = 0.02, drift = 0},
-    {animated = false,                   tile = true, order = 1, scale = 1, x = 0, y = 223, scrollX = 0.29, scrollY = 0.00, drift = 0},
+    {animated = true,  anim = 'aizIdle', order = 6, scale = 1, x = 0, y = 215, scrollX = 0.60, scrollY = 0.35, drift = 0},
+    {animated = true,  anim = 'aizIdle', order = 5, scale = 1, x = 0, y = 220, scrollX = 0.45, scrollY = 0.20, drift = 0},
+    {animated = false,                   order = 4, scale = 1, x = 0, y = 220, scrollX = 0.42, scrollY = 0.10, drift = 0},
+    {animated = false,                   order = 3, scale = 1, x = 0, y = 220, scrollX = 0.37, scrollY = 0.05, drift = 0},
+    {animated = false,                   order = 2, scale = 1, x = 0, y = 220, scrollX = 0.30, scrollY = 0.02, drift = 0},
+    {animated = false,                   order = 1, scale = 1, x = 0, y = 223, scrollX = 0.29, scrollY = 0.00, drift = 0},
 }
 
 local fireAnim = 'idle'
 local bgLayersFire = {
-    {source = 6, flipY = true, animated = true, anim = fireAnim, tile = true, order = 9, scale = 1, x = 0, y = 190, scrollX = 0.60, scrollY = 0.35, drift = 0},
-    {source = 7, flipY = true, animated = true, anim = fireAnim, tile = true, order = 8, scale = 1, x = 0, y = 190, scrollX = 0.54, scrollY = 0.30, drift = 0},
-    {source = 8, flipY = true, animated = true,  anim = fireAnim, tile = true, order = 7, scale = 1, x = 0, y = 190, scrollX = 0.48, scrollY = 0.25, drift = 0},
-    {animated = true,  anim = fireAnim, tile = true, order = 6, scale = 1, x = 0, y = 420, scrollX = 0.42, scrollY = 0.20, drift = 0},
-    {animated = true,  anim = fireAnim, tile = true, order = 5, scale = 1, x = 0, y = 433, scrollX = 0.36, scrollY = 0.15, drift = 0},
-    {animated = true,  anim = fireAnim, tile = true, order = 4, scale = 1, x = 0, y = -4, scrollX = 0.30, scrollY = 0.10, drift = 0},
-    {animated = true,  anim = fireAnim, tile = true, order = 3, scale = 1, x = 0, y = -4, scrollX = 0.22, scrollY = 0.06, drift = 0},
-    {animated = true,  anim = fireAnim, tile = true, order = 2, scale = 1, x = 0, y = -4, scrollX = 0.14, scrollY = 0.03, drift = 0},
-    {animated = true,  anim = fireAnim, tile = true, order = 1, scale = 0.6, x = 0, y = 114, scrollX = 0.06, scrollY = 0.00, drift = 0},
+    {source = 6, flipY = true, animated = true, anim = fireAnim, order = 9, scale = 1,   x = 0, y = 190, scrollX = 0.60, scrollY = 0.35, drift = 0},
+    {source = 7, flipY = true, animated = true, anim = fireAnim, order = 8, scale = 1,   x = 0, y = 190, scrollX = 0.54, scrollY = 0.30, drift = 0},
+    {source = 8, flipY = true, animated = true, anim = fireAnim, order = 7, scale = 1,   x = 0, y = 190, scrollX = 0.48, scrollY = 0.25, drift = 0},
+    {animated = true, anim = fireAnim, order = 6, scale = 1,   x = 0, y = 420, scrollX = 0.42, scrollY = 0.20, drift = 0},
+    {animated = true, anim = fireAnim, order = 5, scale = 1,   x = 0, y = 433, scrollX = 0.36, scrollY = 0.15, drift = 0},
+    {animated = true, anim = fireAnim, order = 4, scale = 1,   x = 0, y = -4,  scrollX = 0.30, scrollY = 0.10, drift = 0},
+    {animated = true, anim = fireAnim, order = 3, scale = 1,   x = 0, y = -4,  scrollX = 0.22, scrollY = 0.06, drift = 0},
+    {animated = true, anim = fireAnim, order = 2, scale = 1,   x = 0, y = -4,  scrollX = 0.14, scrollY = 0.03, drift = 0},
+    {animated = true, anim = fireAnim, order = 1, scale = 0.6, x = 0, y = 114, scrollX = 0.06, scrollY = 0.00, drift = 0},
 }
 
 local profiles = {
-    normal = {
-        island = {image = 'angelstage/AngelIslandAct', anim = 'aizIdle', fps = 12, offsetX = 0, offsetY = 0},
-        bgPrefixes = {'angelstage/bg', 'angelstage/bg/bg'},
-        bgLayers = (bgMode == 'inverted') and bgLayersInverted or bgLayersNormal,
-        bgInverted = (bgMode == 'inverted'),
-    },
-    fire = {
-        island = {image = 'angelstage/AngelIslandFire', anim = 'fireIdle', fps = 12, offsetX = 0, offsetY = 0},
-        bgPrefixes = {'angelstage/fireBG/bg', 'angelstage/fireBG/bg/bg'},
-        bgLayers = bgLayersFire,
-        bgInverted = true,
-    },
+    normal = {image = 'angelstage/AngelIslandAct', anim = 'aizIdle',
+              bgPrefixes = {'angelstage/bg', 'angelstage/bg/bg'}, bgLayers = bgLayersNormal},
+    fire   = {image = 'angelstage/AngelIslandFire', anim = 'fireIdle',
+              bgPrefixes = {'angelstage/fireBG/bg', 'angelstage/fireBG/bg/bg'}, bgLayers = bgLayersFire},
 }
 
-local profile = nil
-local bgLayers = nil
-local bgPrefixes = nil
-local bgInverted = true
-local bgState = {}
-local bgTags = {}
+local pieces = {
+    {kind='slope',x1=198,x2=251,y1=352,y2=337},
+    {kind='slope',x1=1535,x2=1646,y1=272,y2=302},
+    {kind='flat',x1=1646,x2=1692,y1=302,y2=302},
+    {kind='slope',x1=1703,x2=1860,y1=302,y2=368,back=true},
+    {kind='flat',x1=1692,x2=1703,y1=302,y2=302,back=true},
+    {kind='flat',x1=1860,x2=1983,y1=368,y2=368},
+    {kind='slope',x1=2045,x2=2171,y1=337,y2=368},
+    {kind='flat',x1=2171,x2=2304,y1=368,y2=368},
+    {kind='arc',cx=2555,cy=263,r=106,deg=72,flip=false},
+    {kind='slope',x1=3328,x2=3459,y1=304,y2=368},
+    {kind='flat',x1=3459,x2=3730,y1=368,y2=368},
+    {kind='flat',x1=382,x2=435,y1=303,y2=303},
+}
 
-local collisionsVisible = showCollisions
-local blockTags = {}
+local loops = {
+    {x=1668, gy=308, r=93, th=16, ga=0, gw=0},
+}
+
+local wallList = {
+    {x=5, w=10},
+    {x=17230, w=10},
+}
+
+local blocks = {
+    {x=833,  y=310, w=121, h=67},
+    {x=961,  y=280, w=82,  h=96},
+    {x=1984, y=342, w=60,  h=60},
+    {x=3009, y=249, w=117, h=115},
+    {x=3128, y=243, w=136, h=123},
+}
+
+local pixPieces = {
+    {x0=2, runs={{353,2},{356,1},{352,1},{354,1},{355,1},{354,1},{355,1},{353,2},{356,1},{352,1},{354,1},{355,1},{353,1},{355,1},{353,13},{352,78}}},
+    {x0=109, runs={{352,7},{353,11},{354,3},{353,3},{352,2},{353,26},{352,46}}},
+    {x0=251, runs={{337,1},{336,330}}},
+    {x0=704, runs={{371,3},{369,1},{370,1},{368,1},{369,1},{370,3},{369,3},{368,115}}},
+    {x0=832, runs={{308,3},{307,23},{304,102}}},
+    {x0=960, runs={{277,3},{276,7},{275,18},{273,3},{272,544}}},
+    {x0=1983, runs={{340,12},{339,1},{338,1},{337,47}}},
+    {x0=2304, runs={{368,1},{369,17},{368,96},{369,37},{370,59},{368,41}}},
+    {x0=2653, runs={{304,83},{306,18},{false,146},{305,4},{304,103}}},
+    {x0=3007, runs={{244,1},{243,1},{242,1},{241,14},{240,224},{241,16}}},
+    {x0=3264, runs={{304,64}}},
+    {x0=3730, runs={{368,1},{367,1},{366,3},{365,6},{364,88},{365,15}}},
+}
+
+local profile, bgLayers, bgPrefixes
+local bgState, bgTags = {}, {}
 local debugTags = {}
-
-local pieces = {}
-local heights = {}
-local angles = {}
-local walls = {}
-
-local ringData = {}
-local ringImage = nil
-local ringW, ringH = 16, 16
-
+local heights, angles, walls, backCols = {}, {}, {}, {}
+local lastBehind = nil
+local ringData, ringImage, ringW, ringH = {}, nil, 16, 16
 local cutscene = {state = 'waiting', clock = 0, pitchTime = 0, pitchDone = false, camDone = false}
 local fakerFinalY = 0
 local forced = nil
 
-local function setStageLayerAlpha(tag, alpha)
-	if luaSpriteExists(tag) then
-		setProperty(tag .. '.alpha', alpha)
-	end
-end
-
-local function addBlock(tag, x, y, w, h, color)
-    makeLuaSprite(tag, '', x, y)
-    makeGraphic(tag, w, h, color)
-    setProperty(tag .. '.alpha', showCollisions and 0.6 or 0)
-    addLuaSprite(tag, false)
-    blockTags[#blockTags + 1] = tag
-end
-
-local function addDebugLine(tag, cx, cy, length, thickness, angle, color)
-    makeLuaSprite(tag, '', cx - length / 2, cy - thickness / 2)
-    makeGraphic(tag, math.ceil(length) + 1, thickness, color)
-    setProperty(tag .. '.alpha', showCollisions and 0.8 or 0)
-    setProperty(tag .. '.angle', angle)
-    addLuaSprite(tag, false)
-    debugTags[#debugTags + 1] = tag
-end
-
-local function addFlat(x1, x2, y)
-    pieces[#pieces + 1] = {kind = 'flat', x1 = x1, x2 = x2, y1 = y, y2 = y}
-end
-
-local function addSlope(x1, x2, y1, y2)
-    pieces[#pieces + 1] = {kind = 'slope', x1 = x1, x2 = x2, y1 = y1, y2 = y2}
-end
-
-local function addArc(cx, cy, r, deg)
-    pieces[#pieces + 1] = {kind = 'arc', cx = cx, cy = cy, r = r, deg = deg}
+local function expand(runs)
+    local t = {}
+    for _, r in ipairs(runs) do
+        for _ = 1, r[2] do t[#t + 1] = r[1] end
+    end
+    return t
 end
 
 local function buildTerrain()
-    addFlat(10, rampStartX, rampStartY)
-    addSlope(rampStartX, rampEndX, rampStartY, rampEndY)
-    addFlat(rampEndX, platformEndX, 216)
-    addFlat(692, 827, 245)
-    addFlat(827, 956, 182)
-    addFlat(956, descentStartX, 153)
-    addSlope(descentStartX, descentStartX + descentLength, descentStartY, descentEndY)
-    addFlat(descentStartX + descentLength, descent2StartX, descentEndY)
-    addSlope(descent2StartX, descent2StartX + descent2Length, descent2StartY, descent2EndY)
-    addFlat(descent2StartX + descent2Length, col14X, descent2EndY)
-    addFlat(col14X, descent3StartX, col14Y)
-    addSlope(descent3StartX, descent3StartX + descent3Length, descent3StartY, descent3EndY)
-    addFlat(descent3StartX + descent3Length, curveStartX, col16Y)
-    addArc(curveStartX, curveCenterY, curveRadius, curveArcDeg)
-    addFlat(col18X, col18X + 100, col18Y)
-    addFlat(col19X, col20X, col19Y)
-    addFlat(col20X, col21X, col20Y)
-    addFlat(col21X, descent4StartX, col21Y)
-    addSlope(descent4StartX, descent4StartX + descent4Length, descent4StartY, descent4EndY)
-    addFlat(col23X, col23X + col23Width, col23Y)
-
     for _, p in ipairs(pieces) do
         if p.kind == 'arc' then
-            local last = p.cx + math.floor(p.r * math.sin(math.rad(p.deg)))
-            for x = p.cx, last - 1 do
+            local last = math.floor(p.r * math.sin(math.rad(p.deg)))
+            for i = 0, last - 1 do
+                local x = p.flip and (p.cx - 1 - i) or (p.cx + i)
                 local dx = x + 0.5 - p.cx
                 heights[x] = math.floor(p.cy + math.sqrt(p.r * p.r - dx * dx) + 0.5)
             end
         else
             local span = p.x2 - p.x1
-            for x = p.x1, p.x2 - 1 do
+            for x = math.floor(p.x1), math.floor(p.x2) - 1 do
                 local t = (x + 0.5 - p.x1) / span
                 heights[x] = math.floor(p.y1 + (p.y2 - p.y1) * t + 0.5)
+                if p.back then backCols[x] = true end
             end
         end
     end
-
-    for x = 5, 14 do walls[x] = true end
-    for x = 9000, 9009 do walls[x] = true end
-    for x = 17230, 17239 do walls[x] = true end
-
+    for _, p in ipairs(pixPieces) do
+        p.h = expand(p.runs)
+        for i, h in ipairs(p.h) do
+            if h then heights[p.x0 + i - 1] = h end
+        end
+    end
+    for _, w in ipairs(wallList) do
+        for x = w.x, w.x + w.w - 1 do walls[x] = true end
+    end
+    for _, l in ipairs(loops) do
+        if loopSnapToGround and heights[l.x] then l.gy = heights[l.x] end
+        l.active, l.armed, l.top, l.prevX = false, true, false, nil
+    end
     for x = 0, worldWidth do
         local a, b = heights[x - 3], heights[x + 3]
         if a and b and math.abs(b - a) <= 18 then
@@ -271,75 +171,71 @@ local function buildTerrain()
     end
 end
 
+local function inLoopGap(l, dx, dy)
+    if not l.gw or l.gw <= 0 then return false end
+    local a = math.deg(math.atan2(dx, dy)) - l.ga
+    a = (a + 180) % 360 - 180
+    return math.abs(a) <= l.gw / 2
+end
+
 local function solidKind(x, y, layer)
     if y >= killFloorY and y < killFloorY + 20 then return 4 end
-    if walls[x] and y >= 0 and y < 256 then return 3 end
-
+    if walls[x] and y >= 0 and y < killFloorY then return 3 end
     local h = heights[x]
     if h and y >= h and y < h + groundDepth then return 1 end
-
-    if layer == 1 then
-        local dx = x + 0.5 - loopX
-        local dy = y + 0.5 - loopCenterY
-        local d = math.sqrt(dx * dx + dy * dy)
-        if d >= loopRadius and d <= loopRadius + loopThickness then return 2 end
+    for _, b in ipairs(blocks) do
+        if x >= b.x and x < b.x + b.w and y >= b.y and y < b.y + b.h then return 1 end
     end
-
+    for _, l in ipairs(loops) do
+        if (loopAuto and l.active) or (not loopAuto and layer == 1) then
+            local dx, dy = x + 0.5 - l.x, y + 0.5 - (l.gy - l.r)
+            local d = math.sqrt(dx * dx + dy * dy)
+            if d >= l.r and d <= l.r + l.th and not inLoopGap(l, dx, dy) then return 2 end
+        end
+    end
     return 0
 end
 
 local function surfaceDeg(kind, x, y)
-    if kind == 1 then
-        return angles[x] or 0
-    end
-
+    if kind == 1 then return angles[x] or 0 end
     if kind == 2 then
-        local dx = loopX - (x + 0.5)
-        local dy = loopCenterY - (y + 0.5)
-        local d = math.sqrt(dx * dx + dy * dy)
-        if d == 0 then return 0 end
-        return math.deg(math.atan2(-dx / d, -dy / d))
+        for _, l in ipairs(loops) do
+            local dx, dy = l.x - (x + 0.5), (l.gy - l.r) - (y + 0.5)
+            local d = math.sqrt(dx * dx + dy * dy)
+            if d >= l.r - 2 and d <= l.r + l.th + 2 then
+                return math.deg(math.atan2(-dx / d, -dy / d))
+            end
+        end
     end
-
     return 0
 end
 
-local function angleByte(deg)
-    return math.floor(256 - deg * 256 / 360 + 0.5) % 256
-end
+local function angleByte(deg) return math.floor(256 - deg * 256 / 360 + 0.5) % 256 end
 
 local function probe(x, y, dx, dy, reach, layer)
     x, y = math.floor(x), math.floor(y)
     reach = reach or 16
-
     local here = solidKind(x, y, layer)
-
     if here ~= 0 then
         local lastKind = here
         for i = 1, reach do
-            local px, py = x - dx * i, y - dy * i
-            local k = solidKind(px, py, layer)
-            if k == 0 then
-                return -(i - 1), x - dx * (i - 1), y - dy * (i - 1), lastKind
-            end
+            local k = solidKind(x - dx * i, y - dy * i, layer)
+            if k == 0 then return -(i - 1), x - dx * (i - 1), y - dy * (i - 1), lastKind end
             lastKind = k
         end
         return -reach, x, y, 0
     end
-
     for i = 1, reach do
         local px, py = x + dx * i, y + dy * i
         local k = solidKind(px, py, layer)
-        if k ~= 0 then
-            return i, px, py, k
-        end
+        if k ~= 0 then return i, px, py, k end
     end
-
     return reach, x, y, 0
 end
 
 local function publish(dist, hitX, hitY, kind)
     local deg = surfaceDeg(kind, hitX, hitY)
+    setOnScripts('terrainBack', backCols[hitX] == true)
     setOnScripts('terrainDist', dist)
     setOnScripts('terrainHitX', hitX)
     setOnScripts('terrainHitY', hitY)
@@ -349,44 +245,35 @@ local function publish(dist, hitX, hitY, kind)
     setOnScripts('terrainAngle', angleByte(deg))
 end
 
-function terrainProbe(x, y, dx, dy, reach, layer)
-    publish(probe(x, y, dx, dy, reach, layer))
-end
-
-function terrainFloor(x, y, reach, layer)
-    publish(probe(x, y, 0, 1, reach, layer))
-end
-
-function terrainCeiling(x, y, reach, layer)
-    publish(probe(x, y, 0, -1, reach, layer))
-end
-
-function terrainWall(x, y, dir, reach, layer)
-    publish(probe(x, y, dir, 0, reach, layer))
-end
+function terrainProbe(x, y, dx, dy, reach, layer) publish(probe(x, y, dx, dy, reach, layer)) end
+function terrainFloor(x, y, reach, layer) publish(probe(x, y, 0, 1, reach, layer)) end
+function terrainCeiling(x, y, reach, layer) publish(probe(x, y, 0, -1, reach, layer)) end
+function terrainWall(x, y, dir, reach, layer) publish(probe(x, y, dir, 0, reach, layer)) end
 
 function terrainFeet(x, y, radius, reach, layer, dx, dy)
     dx, dy = dx or 0, dy or 1
     local px, py = dy, -dx
-
     local d1, x1, y1, k1 = probe(x - px * radius, y - py * radius, dx, dy, reach, layer)
     local d2, x2, y2, k2 = probe(x + px * radius, y + py * radius, dx, dy, reach, layer)
-
     setOnScripts('terrainDistA', d1)
     setOnScripts('terrainDistB', d2)
-
     local useFirst = true
-    if k1 == 0 then
-        useFirst = k2 == 0
-    elseif k2 ~= 0 then
-        useFirst = d1 <= d2
-    end
+    if k1 == 0 then useFirst = k2 == 0 elseif k2 ~= 0 then useFirst = d1 <= d2 end
+    if useFirst then publish(d1, x1, y1, k1) else publish(d2, x2, y2, k2) end
+end
 
-    if useFirst then
-        publish(d1, x1, y1, k1)
-    else
-        publish(d2, x2, y2, k2)
+function terrainLoopExit(x, y)
+    local out = false
+    for _, l in ipairs(loops) do
+        if l.gw and l.gw > 0 then
+            local dx, dy = x - l.x, y - (l.gy - l.r)
+            if math.sqrt(dx * dx + dy * dy) >= l.r - 21 and inLoopGap({ga = l.ga, gw = l.gw + 20}, dx, dy) then
+                out = true
+                break
+            end
+        end
     end
+    setOnScripts('terrainLoopExit', out)
 end
 
 function terrainSolidAt(x, y, layer)
@@ -401,103 +288,129 @@ function terrainGroundY(x)
     setOnScripts('terrainFound', h ~= nil)
 end
 
-local function slopeGeom(startX, length, startY, endY)
-    local dx, dy = length, endY - startY
-    return math.sqrt(dx * dx + dy * dy), startX + dx / 2, startY + dy / 2, math.deg(math.atan2(dy, dx))
+local function updateLoops()
+    if not loopAuto or not luaSpriteExists('tailsmainhitbox') then return end
+
+    local w, h = getProperty('tailsmainhitbox.width'), getProperty('tailsmainhitbox.height')
+    local px = getProperty('tailsmainhitbox.x') + w / 2
+    local py = getProperty('tailsmainhitbox.y') + h / 2
+    local anyActive = false
+
+    for _, l in ipairs(loops) do
+        local cy = l.gy - l.r
+        local dx, dy = px - l.x, py - cy
+        local reach = l.r + l.th
+        local ground = heights[math.floor(px)] or l.gy
+        local nearGround = py > ground - h / 2 - 12
+
+        if not l.active then
+            if math.abs(dx) > reach + 30 then l.armed = true end
+            if l.armed and l.prevX and l.prevX < l.x and px >= l.x and nearGround then
+                l.active, l.top = true, false
+            end
+        else
+            if dx < 0 and py < cy - l.r * 0.3 then l.top = true end
+
+            if math.sqrt(dx * dx + dy * dy) > reach + 60 then
+                l.active, l.armed = false, true
+            elseif nearGround and dx < 0 then
+                if l.top then
+                    l.active, l.armed = false, false
+                elseif dx < -6 then
+                    l.active, l.armed = false, true
+                end
+            end
+        end
+
+        l.prevX = px
+        anyActive = anyActive or l.active
+    end
+
+    setOnScripts('terrainLoopActive', anyActive)
 end
 
-local function buildTerrainDebug()
-    local n = 0
+local function addLine(tag, cx, cy, len, th, ang, color)
+    makeLuaSprite(tag, '', cx - len / 2, cy - th / 2)
+    makeGraphic(tag, math.ceil(len) + 1, th, color)
+    setProperty(tag .. '.alpha', showCollisions and 0.8 or 0)
+    setProperty(tag .. '.angle', ang)
+    addLuaSprite(tag, false)
+    debugTags[#debugTags + 1] = tag
+end
 
-    for _, p in ipairs(pieces) do
-        n = n + 1
-        local tag = 'terrain' .. string.format('%02d', n)
-
-        if p.kind == 'flat' then
-            addDebugLine(tag, (p.x1 + p.x2) / 2, p.y1, p.x2 - p.x1, 4, 0, 'FF00FF')
-        elseif p.kind == 'slope' then
-            local len, cx, cy, angle = slopeGeom(p.x1, p.x2 - p.x1, p.y1, p.y2)
-            addDebugLine(tag, cx, cy, len, 4, angle, '00FFFF')
-        else
-            for i = 0, curveSegments - 1 do
-                local a1 = math.rad(p.deg * i / curveSegments)
-                local a2 = math.rad(p.deg * (i + 1) / curveSegments)
-                local x1 = p.cx + p.r * math.sin(a1)
-                local y1 = p.cy + p.r * math.cos(a1)
-                local x2 = p.cx + p.r * math.sin(a2)
-                local y2 = p.cy + p.r * math.cos(a2)
-                local len = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
-                addDebugLine(tag .. 's' .. i, (x1 + x2) / 2, (y1 + y2) / 2, len, 4,
-                    math.deg(math.atan2(y2 - y1, x2 - x1)), '00FFFF')
+local function buildDebug()
+    for pi, p in ipairs(pixPieces) do
+        for i = 1, #p.h - 8, 8 do
+            local a, b = p.h[i], p.h[i + 8]
+            if a and b then
+                addLine('dbgpix' .. pi .. '_' .. i, p.x0 + i + 3, (a + b) / 2, math.sqrt(64 + (b - a) ^ 2), 3, math.deg(math.atan2(b - a, 8)), '00FF00')
             end
         end
     end
 
-    local count = 32
-    local width = math.ceil((math.pi * 2 * loopRadius / count) * 1.07)
-    for i = 0, count - 1 do
-        local a = (math.pi * 2 * i) / count
-        local mid = loopRadius + loopThickness / 2
-        addDebugLine('loopTrack' .. i, loopX + math.sin(a) * mid, loopCenterY + math.cos(a) * mid,
-            width, loopThickness, -math.deg(a), 'FF00FF')
+    local n = 0
+    local function seg(x1, y1, x2, y2, color)
+        n = n + 1
+        addLine('dbg' .. n, (x1 + x2) / 2, (y1 + y2) / 2, math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2), 4, math.deg(math.atan2(y2 - y1, x2 - x1)), color)
     end
-end
 
-local function buildBlocks()
-    addBlock('col1', 10, 232, 552, 192, 'FF00FF')
-    addBlock('col2', 5, 0, 10, 256, '00FFFF')
-    addBlock('col3', 17230, 0, 10, 256, '00FFFF')
-    addBlock('col5', rampEndX, 216, 342, 20, 'FF00FF')
-    addBlock('col6', 692, 245, 170, 20, 'FF00FF')
-    addBlock('col7', 827, 182, 1000, 192, 'FF00FF')
-    addBlock('col8', 956, 153, 590, 256, '00FFFF')
-    addBlock('col10', descentStartX + descentLength, descentEndY,
-        descent2StartX - (descentStartX + descentLength), 192, 'FF00FF')
-    addBlock('col13', descent2StartX + descent2Length, descent2EndY,
-        col14X - (descent2StartX + descent2Length), 192, 'FF00FF')
-    addBlock('col14', col14X, col14Y, descent3StartX - col14X, 192, 'FF00FF')
-    addBlock('col16', col16X, col16Y, 470, 192, 'FF00FF')
-    addBlock('col18', col18X, col18Y, 100, 192, 'FF00FF')
-    addBlock('col19', col19X, col19Y, 340, 192, 'FF00FF')
-    addBlock('col20', col20X, col20Y, 249, 192, 'FF00FF')
-    addBlock('col21', col21X, col21Y, 80, 192, 'FF00FF')
-    addBlock('col23', col23X, col23Y, col23Width, 192, 'FF00FF')
-    addBlock('col11', 0, killFloorY, worldWidth, 20, '00FFFF')
-    addBlock('col24', 9000, 0, 10, 256, '00FFFF')
+    for _, p in ipairs(pieces) do
+        if p.kind == 'arc' then
+            local s = p.flip and -1 or 1
+            for i = 0, 23 do
+                local a1, a2 = math.rad(p.deg * i / 24), math.rad(p.deg * (i + 1) / 24)
+                seg(p.cx + s * p.r * math.sin(a1), p.cy + p.r * math.cos(a1), p.cx + s * p.r * math.sin(a2), p.cy + p.r * math.cos(a2), '00FFFF')
+            end
+        else
+            seg(p.x1, p.y1, p.x2, p.y2, p.kind == 'flat' and 'FF00FF' or '00FFFF')
+        end
+    end
+
+    for _, l in ipairs(loops) do
+        local cy, mid = l.gy - l.r, l.r + l.th / 2
+        for i = 0, 31 do
+            local a = math.pi * 2 * i / 32
+            n = n + 1
+            if not inLoopGap(l, math.sin(a), math.cos(a)) then
+                addLine('dbg' .. n, l.x + math.sin(a) * mid, cy + math.cos(a) * mid, math.ceil(math.pi * 2 * l.r / 32 * 1.07), l.th, -math.deg(a), 'FF00FF')
+            end
+        end
+    end
+
+    for _, b in ipairs(blocks) do
+        n = n + 1
+        local tag = 'dbg' .. n
+        makeLuaSprite(tag, '', b.x, b.y)
+        makeGraphic(tag, b.w, b.h, 'FF00FF')
+        setProperty(tag .. '.alpha', showCollisions and 0.5 or 0)
+        addLuaSprite(tag, false)
+        debugTags[#debugTags + 1] = tag
+    end
 end
 
 local function setCollisionsVisible(visible)
-    collisionsVisible = visible
-
-    for _, tag in ipairs(blockTags) do
-        setProperty(tag .. '.alpha', visible and 0.6 or 0)
-    end
-
+    showCollisions = visible
     for _, tag in ipairs(debugTags) do
         setProperty(tag .. '.alpha', visible and 0.8 or 0)
     end
 end
 
-local function findBgImage(i)
-    for _, prefix in ipairs(bgPrefixes) do
-        if checkFileExists('images/' .. prefix .. i .. '.png') then
-            return prefix .. i
-        end
+local function firstExisting(list)
+    for _, path in ipairs(list) do
+        if checkFileExists('images/' .. path .. '.png') then return path end
     end
     return nil
 end
 
 local function makeBgSprite(tag, image, layer, scrollX, scrollY)
     if layer.animated then
-        makeAnimatedLuaSprite(tag, image, layer.x, layer.y)
+        makeAnimatedLuaSprite(tag, image, layer.x, layer.y + bgOffsetY)
         addAnimationByPrefix(tag, layer.anim, layer.anim, bgFps, true)
         playAnim(tag, layer.anim, true)
     else
-        makeLuaSprite(tag, image, layer.x, layer.y)
+        makeLuaSprite(tag, image, layer.x, layer.y + bgOffsetY)
     end
-
     scaleLuaSprite(tag, layer.scale, layer.scale)
-    if layer.flipX then setProperty(tag .. '.flipX', true) end
     if layer.flipY then setProperty(tag .. '.flipY', true) end
     setScrollFactor(tag, scrollX, scrollY)
     setProperty(tag .. '.antialiasing', false)
@@ -507,16 +420,12 @@ end
 local function applyBgOrder()
     local list = {}
     for i, layer in ipairs(bgLayers) do
-        if bgTags[i] then
-            list[#list + 1] = {i = i, order = layer.order or i}
-        end
+        if bgTags[i] then list[#list + 1] = {i = i, order = layer.order or i} end
     end
-
     table.sort(list, function(a, b)
         if a.order ~= b.order then return a.order < b.order end
         return a.i < b.i
     end)
-
     local idx = bgOrderStart
     for _, entry in ipairs(list) do
         for _, tag in ipairs(bgTags[entry.i]) do
@@ -528,64 +437,55 @@ end
 
 local function createBackgrounds()
     local count = #bgLayers
-
     for n = 1, count do
-        local i = bgInverted and (count + 1 - n) or n
+        local i = count + 1 - n
         local layer = bgLayers[i]
-        local scrollX = layer.scrollX
         local scrollY = bgLockY and 0 or layer.scrollY
-        local image = findBgImage(layer.source or i)
+        local image = nil
+        for _, prefix in ipairs(bgPrefixes) do
+            local name = prefix .. (layer.source or i)
+            if checkFileExists('images/' .. name .. '.png') then image = name break end
+        end
 
         if image == nil then
-            debugPrint('[Stage] image not found for bg' .. i .. ' (' .. stageMode .. ')')
+            debugPrint('[Stage] imagem nao encontrada para bg' .. i .. ' (' .. stageMode .. ')')
         else
             local tag = 'bg' .. i
             local tags = {tag}
-            makeBgSprite(tag, image, layer, scrollX, scrollY)
+            makeBgSprite(tag, image, layer, layer.scrollX, scrollY)
             bgTags[i] = tags
 
-            if layer.tile then
-                local width = math.floor(getProperty(tag .. '.width'))
-                if width > 0 then
-                    local copies = math.ceil((1280 / bgMinZoom) / width) + 1
-                    for k = 2, copies do
-                        local copyTag = tag .. '_t' .. k
-                        makeBgSprite(copyTag, image, layer, scrollX, scrollY)
-                        tags[#tags + 1] = copyTag
-                    end
-                    bgState[i] = {tags = tags, width = width, offset = 0, scrollX = scrollX}
+            local width = math.floor(getProperty(tag .. '.width'))
+            if width > 0 then
+                for k = 2, math.ceil((1280 / bgMinZoom) / width) + 1 do
+                    local copyTag = tag .. '_t' .. k
+                    makeBgSprite(copyTag, image, layer, layer.scrollX, scrollY)
+                    tags[#tags + 1] = copyTag
                 end
+                bgState[i] = {tags = tags, width = width, offset = 0, scrollX = layer.scrollX}
             end
         end
     end
-
     applyBgOrder()
 end
 
 local function destroyBackgrounds()
     for _, tags in pairs(bgTags) do
-        for _, tag in ipairs(tags) do
-            removeLuaSprite(tag, true)
-        end
+        for _, tag in ipairs(tags) do removeLuaSprite(tag, true) end
     end
-
-    bgTags = {}
-    bgState = {}
+    bgTags, bgState = {}, {}
 end
 
 local function updateBackgrounds(elapsed)
     local camX = getProperty('camGame.scroll.x')
-
     for i, layer in ipairs(bgLayers) do
         local st = bgState[i]
         if st then
             if layer.drift ~= 0 then
                 st.offset = (st.offset + layer.drift * elapsed) % st.width
             end
-
             local base = layer.x + st.offset
             local firstX = math.floor((camX * st.scrollX - base) / st.width) * st.width + base
-
             for k, tag in ipairs(st.tags) do
                 setProperty(tag .. '.x', math.floor(firstX + (k - 1) * st.width + 0.5))
             end
@@ -594,134 +494,95 @@ local function updateBackgrounds(elapsed)
 end
 
 local function createIsland()
-    local cfg = profile.island
-
-    if not checkFileExists('images/' .. cfg.image .. '.png') then
-        debugPrint('[Stage] island image not found: ' .. cfg.image)
+    if not checkFileExists('images/' .. profile.image .. '.png') then
+        debugPrint('[Stage] imagem da ilha nao encontrada: ' .. profile.image)
         return
     end
-
-    makeAnimatedLuaSprite(islandTag, cfg.image, islandX + cfg.offsetX, islandY + cfg.offsetY)
-    addAnimationByPrefix(islandTag, cfg.anim, cfg.anim, cfg.fps, true)
-    playAnim(islandTag, cfg.anim, true)
+    makeAnimatedLuaSprite(islandTag, profile.image, islandX, islandY)
+    addAnimationByPrefix(islandTag, profile.anim, profile.anim, islandFps, true)
+    playAnim(islandTag, profile.anim, true)
     addLuaSprite(islandTag, false)
-end
-
-local function placeIslandAboveBackgrounds()
-    if not luaSpriteExists(islandTag) then return end
 
     local count = 0
-    for _, tags in pairs(bgTags) do
-        count = count + #tags
-    end
-
+    for _, tags in pairs(bgTags) do count = count + #tags end
     setObjectOrder(islandTag, bgOrderStart + count)
 end
 
 local function applyProfile(mode)
     if profiles[mode] == nil then
-        debugPrint('[Stage] unknown stageMode "' .. tostring(mode) .. '", falling back to normal')
+        debugPrint('[Stage] stageMode desconhecido "' .. tostring(mode) .. '", usando normal')
         mode = 'normal'
     end
-
     stageMode = mode
     profile = profiles[mode]
     bgLayers = profile.bgLayers
     bgPrefixes = profile.bgPrefixes
-    bgInverted = profile.bgInverted
 end
 
 local function buildLook()
     createBackgrounds()
     createIsland()
-    placeIslandAboveBackgrounds()
 end
 
 local function switchStageMode()
     destroyBackgrounds()
-
-    if luaSpriteExists(islandTag) then
-        removeLuaSprite(islandTag, true)
-    end
-
+    if luaSpriteExists(islandTag) then removeLuaSprite(islandTag, true) end
     applyProfile(stageMode == 'fire' and 'normal' or 'fire')
     buildLook()
-
-    debugPrint('[Stage] mode switched to: ' .. stageMode)
+    lastBehind = nil
+    debugPrint('[Stage] modo: ' .. stageMode)
 end
 
-local function firstExisting(list)
-    for _, path in ipairs(list) do
-        if checkFileExists('images/' .. path .. '.png') then
-            return path
-        end
+local function updateCharOrder()
+    if charTag == '' or not luaSpriteExists('tailsmainhitbox') then return end
+    local cx = math.floor(getProperty('tailsmainhitbox.x') + getProperty('tailsmainhitbox.width') / 2)
+    local behind = backCols[cx] == true
+    if behind ~= lastBehind then
+        lastBehind = behind
+        local order = getObjectOrder(islandTag)
+        setObjectOrder(charTag, behind and order - 1 or order + 1)
     end
-    return nil
 end
 
-local function buildRingSprite(tag)
+local function buildRing(tag)
     makeAnimatedLuaSprite(tag, ringImage, 0, 0)
-    addAnimationByPrefix(tag, ringIdleAnim, ringIdleAnim, ringIdleFps, true)
-    addAnimationByPrefix(tag, ringEffectAnim, ringEffectAnim, ringEffectFps, false)
-    playAnim(tag, ringIdleAnim, true)
+    addAnimationByPrefix(tag, 'ringIdle', 'ringIdle', 12, true)
+    addAnimationByPrefix(tag, 'ringEffect', 'ringEffect', 24, false)
+    playAnim(tag, 'ringIdle', true)
     scaleLuaSprite(tag, ringScale, ringScale)
     setProperty(tag .. '.antialiasing', false)
-end
-
-local function spawnRing(r)
-    r.tag = 'ringpick' .. r.id
-    buildRingSprite(r.tag)
-    setProperty(r.tag .. '.x', r.cx - ringW / 2)
-    setProperty(r.tag .. '.y', r.cy - ringH / 2)
-    addLuaSprite(r.tag, false)
-
-    if luaSpriteExists('tails') then
-        setObjectOrder(r.tag, getObjectOrder('tails'))
-    end
-
-    r.spawned = true
-end
-
-local function despawnRing(r)
-    removeLuaSprite(r.tag, true)
-    r.spawned = false
 end
 
 local function createRings()
     ringImage = firstExisting(ringImagePrefixes)
     if ringImage == nil then
-        debugPrint('[Stage] ring image not found')
+        debugPrint('[Stage] imagem dos rings nao encontrada')
         return
     end
-
     local text = getTextFromFile(ringsFile)
     if type(text) ~= 'string' or text == '' then
-        debugPrint('[Stage] ' .. ringsFile .. ' not found or empty')
+        debugPrint('[Stage] ' .. ringsFile .. ' nao encontrado ou vazio')
         return
     end
 
-    buildRingSprite('ringprobe')
-    ringW = getProperty('ringprobe.width')
-    ringH = getProperty('ringprobe.height')
+    buildRing('ringprobe')
+    ringW, ringH = getProperty('ringprobe.width'), getProperty('ringprobe.height')
     removeLuaSprite('ringprobe', true)
 
     local n = 0
     for x, y in string.gmatch(text, '(%-?[%d%.]+),(%-?[%d%.]+)') do
         n = n + 1
-        ringData[n] = {id = n, cx = islandX + tonumber(x), cy = islandY + tonumber(y), spawned = false, state = 0}
+        ringData[n] = {id = n, cx = tonumber(x), cy = tonumber(y), spawned = false, state = 0}
     end
-
-    debugPrint('[Stage] rings loaded: ' .. n)
+    debugPrint('[Stage] rings carregados: ' .. n)
 end
 
 local function updateRings()
     if #ringData == 0 or not luaSpriteExists('tailsmainhitbox') then return end
 
     local viewX = getProperty('camGame.scroll.x') + 640
-    local px = getProperty('tailsmainhitbox.x')
-    local py = getProperty('tailsmainhitbox.y')
-    local pw = getProperty('tailsmainhitbox.width')
-    local ph = getProperty('tailsmainhitbox.height')
+    local px, py = getProperty('tailsmainhitbox.x'), getProperty('tailsmainhitbox.y')
+    local pw, ph = getProperty('tailsmainhitbox.width'), getProperty('tailsmainhitbox.height')
     local spawnedNow = 0
 
     for i = #ringData, 1, -1 do
@@ -731,17 +592,25 @@ local function updateRings()
         if r.state == 0 then
             if not r.spawned then
                 if dist <= ringSpawnRange and spawnedNow < ringSpawnsPerFrame then
-                    spawnRing(r)
+                    r.tag = 'ringpick' .. r.id
+                    buildRing(r.tag)
+                    setProperty(r.tag .. '.x', r.cx - ringW / 2)
+                    setProperty(r.tag .. '.y', r.cy - ringH / 2)
+                    addLuaSprite(r.tag, false)
+                    if luaSpriteExists('tails') then
+                        setObjectOrder(r.tag, getObjectOrder('tails'))
+                    end
+                    r.spawned = true
                     spawnedNow = spawnedNow + 1
                 end
             elseif dist > ringDespawnRange then
-                despawnRing(r)
+                removeLuaSprite(r.tag, true)
+                r.spawned = false
             else
-                local rx = r.cx - ringW / 2
-                local ry = r.cy - ringH / 2
+                local rx, ry = r.cx - ringW / 2, r.cy - ringH / 2
                 if px < rx + ringW and px + pw > rx and py < ry + ringH and py + ph > ry then
                     r.state = 1
-                    playAnim(r.tag, ringEffectAnim, true)
+                    playAnim(r.tag, 'ringEffect', true)
                     playSound('ring')
                     callOnScripts('onRingCollected', {1})
                 end
@@ -755,28 +624,20 @@ end
 
 local function createFaker()
     makeAnimatedLuaSprite(fakerTag, fakerImage, fakerX, 0)
-    addAnimationByPrefix(fakerTag, fakerIdleAnim, fakerIdleAnim, fakerFps, true)
-    addAnimationByPrefix(fakerTag, fakerLookAnim, fakerLookAnim, fakerFps, false)
-    playAnim(fakerTag, fakerIdleAnim, true)
+    addAnimationByPrefix(fakerTag, 'idle', 'idle', 24, true)
+    addAnimationByPrefix(fakerTag, 'look', 'look', 24, false)
+    playAnim(fakerTag, 'idle', true)
     setProperty(fakerTag .. '.antialiasing', false)
 
-    if fakerY ~= nil then
-        fakerFinalY = fakerY
-    else
-        fakerFinalY = col23Y - getProperty(fakerTag .. '.height') + fakerOffsetY
-    end
-
+    local ground = heights[fakerX] or 368
+    fakerFinalY = fakerY or (ground - getProperty(fakerTag .. '.height') + fakerOffsetY)
     setProperty(fakerTag .. '.y', fakerFinalY)
     addLuaSprite(fakerTag, false)
 end
 
 local function getPlayerX()
-    if luaSpriteExists('tailsmainhitbox') then
-        return getProperty('tailsmainhitbox.x')
-    end
-    if luaSpriteExists('tails') then
-        return getProperty('tails.x')
-    end
+    if luaSpriteExists('tailsmainhitbox') then return getProperty('tailsmainhitbox.x') end
+    if luaSpriteExists('tails') then return getProperty('tails.x') end
     return nil
 end
 
@@ -792,26 +653,21 @@ local function setCameraFrozen(frozen)
 end
 
 local function lockTails()
-    for _, name in ipairs(lockFlags) do
-        setOnScripts(name, false)
-    end
+    for _, name in ipairs(lockFlags) do setOnScripts(name, false) end
 end
 
 local function applyForcedPositions()
     if forced == nil then return end
-
     if forced.bfX ~= nil then
         setProperty('boyfriend.x', forced.bfX)
         setProperty('boyfriend.y', forced.bfY)
     end
-
     setProperty('dad.x', forced.dadX)
     setProperty('dad.y', forced.dadY)
 end
 
 local function installPositionLock()
     local bf = forced.bfX ~= nil and string.format('%.3f, %.3f', forced.bfX, forced.bfY) or 'null, null'
-
     runHaxeCode([[
         try {
             var old = game.variables.get('fakerLockFn');
@@ -835,27 +691,16 @@ local function installPositionLock()
 end
 
 local function placeCharacters()
-    local src = nil
-    if luaSpriteExists('tails') then
-        src = 'tails'
-    elseif luaSpriteExists('tailsmainhitbox') then
-        src = 'tailsmainhitbox'
-    end
+    local src = luaSpriteExists('tails') and 'tails' or (luaSpriteExists('tailsmainhitbox') and 'tailsmainhitbox' or nil)
 
     forced = {
         dadX = getProperty(fakerTag .. '.x') + dadOffset[1],
-        dadY = getProperty(fakerTag .. '.y') + dadOffset[2]
+        dadY = getProperty(fakerTag .. '.y') + dadOffset[2],
     }
 
-    local bx, by = bfPosX, bfPosY
-    if src ~= nil then
-        if bx == nil then bx = getProperty(src .. '.x') end
-        if by == nil then by = getProperty(src .. '.y') end
-    end
-
-    if bx ~= nil and by ~= nil then
-        forced.bfX = bx + bfOffset[1]
-        forced.bfY = by + bfOffset[2]
+    if src then
+        forced.bfX = getProperty(src .. '.x') + bfOffset[1]
+        forced.bfY = getProperty(src .. '.y') + bfOffset[2]
         setProperty('boyfriendGroup.x', forced.bfX)
         setProperty('boyfriendGroup.y', forced.bfY)
     end
@@ -872,12 +717,6 @@ local function placeCharacters()
 
     setProperty('boyfriend.visible', true)
     setProperty('dad.visible', true)
-
-    if debugPositions then
-        debugPrint('[Faker] song start: tails ' .. tostring(getProperty('tails.x')) .. ',' .. tostring(getProperty('tails.y')) ..
-            ' | boyfriend ' .. tostring(getProperty('boyfriend.x')) .. ',' .. tostring(getProperty('boyfriend.y')))
-        runTimer('fakerDebug', 1)
-    end
 end
 
 local function startCutscene()
@@ -894,7 +733,7 @@ end
 
 local function startLook()
     cutscene.state = 'looking'
-    playAnim(fakerTag, fakerLookAnim, true)
+    playAnim(fakerTag, 'look', true)
     runTimer('fakerStartSong', lookToSongDelay)
 end
 
@@ -915,21 +754,20 @@ local function startSongNow()
 end
 
 local function updateCutscene(elapsed)
-    if cutscene.state == 'waiting' then
-        local px = getPlayerX()
-        if px ~= nil and px >= cutsceneTriggerX then
-            startCutscene()
-        end
-    elseif cutscene.state == 'slowing' then
-        cutscene.clock = cutscene.clock + elapsed
+    local st = cutscene.state
 
+    if st == 'waiting' then
+        local px = getPlayerX()
+        if px ~= nil and px >= cutsceneTriggerX then startCutscene() end
+
+    elseif st == 'slowing' then
+        cutscene.clock = cutscene.clock + elapsed
         setOnScripts('Xspeed', 0)
         lockTails()
 
         if not cutscene.pitchDone then
             cutscene.pitchTime = cutscene.pitchTime + elapsed
             local pitch = math.max(0, 1 - cutscene.pitchTime / musicPitchDropTime)
-
             if pitch <= 0.03 then
                 cutscene.pitchDone = true
                 runHaxeCode([[
@@ -948,61 +786,24 @@ local function updateCutscene(elapsed)
         if cutscene.clock > math.max(musicPitchDropTime, cameraDriftTime) + 1 then
             cutscene.camDone = true
         end
+        if cutscene.pitchDone and cutscene.camDone then startLook() end
 
-        if cutscene.pitchDone and cutscene.camDone then
-            startLook()
-        end
-    elseif cutscene.state == 'looking' then
+    elseif st == 'looking' then
         setOnScripts('Xspeed', 0)
         lockTails()
-    elseif cutscene.state == 'done' then
+
+    elseif st == 'done' then
         lockTails()
         applyForcedPositions()
     end
-end
-
-function onEvent(name, value1, value2)
-    if name == 'Change Character' then
-        applyForcedPositions()
-    end
-end
-
-function onUpdatePost(elapsed)
-    applyForcedPositions()
-end
-
-function onTweenCompleted(tag)
-    if tag == 'fakerCamDrift' then
-        cutscene.camDone = true
-    end
-end
-
-function onTimerCompleted(tag)
-    if tag == 'fakerStartSong' and cutscene.state == 'looking' then
-        startSongNow()
-    elseif tag == 'fakerDebug' then
-        debugPrint('[Faker] 1s later: tails ' .. tostring(getProperty('tails.x')) .. ',' .. tostring(getProperty('tails.y')) ..
-            ' | boyfriend ' .. tostring(getProperty('boyfriend.x')) .. ',' .. tostring(getProperty('boyfriend.y')))
-    end
-end
-
-function onDestroy()
-    runHaxeCode([[
-        try {
-            var f = game.variables.get('fakerLockFn');
-            if (f != null) FlxG.signals.postUpdate.remove(f);
-        } catch (e:Dynamic) {}
-    ]])
 end
 
 local function createFire()
     local image = firstExisting({'fire', 'angelstage/fire'})
-
     if image == nil then
-        debugPrint('[Stage] fire image not found')
+        debugPrint('[Stage] imagem do fogo nao encontrada')
         return
     end
-
     makeAnimatedLuaSprite('fire', image, 3300, fireDefaultY)
     addAnimationByPrefix('fire', 'fireloop', 'fireloop', 24, true)
     playAnim('fire', 'fireloop', true)
@@ -1016,22 +817,15 @@ end
 function onCreate()
     applyProfile(stageMode)
     buildLook()
-
     createFire()
-
     buildTerrain()
-    buildBlocks()
-    buildTerrainDebug()
-
+    buildDebug()
     createFaker()
     createRings()
 end
 
 function onStartCountdown()
-    if countdownBlocked then
-        return Function_Stop
-    end
-
+    if countdownBlocked then return Function_Stop end
     return Function_Continue
 end
 
@@ -1042,55 +836,77 @@ function onCreatePost()
     setProperty('boyfriend.visible', false)
 
     setProperty('cameraSpeed', normalCameraSpeed)
-
     setProperty('scoreTxt.alpha', 0)
     setProperty('botplayTxt.visible', false)
-
     setProperty('healthBar.alpha', 0)
     setProperty('healthBar.bg.alpha', 0)
-
     setProperty('showRating', false)
     setProperty('showComboNum', false)
-
     setProperty('iconP1.alpha', 0)
     setProperty('iconP2.alpha', 0)
 
-    setOnScripts('levelCamXLimitLeft', camLimitLeft)
-    setOnScripts('levelCamXLimitRight', camLimitRight)
+    setOnScripts('stageSpawnX', 226)
+    setOnScripts('stageSpawnY', 329)
+    setOnScripts('levelCamXLimitLeft', 0)
+    setOnScripts('levelCamXLimitRight', worldWidth)
     setOnScripts('cutsceneActive', false)
 
-    runHaxeCode([[
-        FlxG.worldBounds.set(0, -400, 17240, 3400);
-        try { FlxG.camera.pixelPerfectRender = true; } catch (e:Dynamic) {}
-    ]])
+    runHaxeCode([[FlxG.worldBounds.set(0, -400, ]] .. worldWidth .. [[, 3400);
+        try { FlxG.camera.pixelPerfectRender = true; } catch (e:Dynamic) {}]])
 
     playMusic('angelisland', 1, true)
 end
 
 function onUpdate(elapsed)
     updateBackgrounds(elapsed)
+    updateLoops()
     updateRings()
+    updateCharOrder()
     updateCutscene(elapsed)
 
     if getPropertyFromClass('flixel.FlxG', 'keys.justPressed.F2') then
-        setCollisionsVisible(not collisionsVisible)
+        setCollisionsVisible(not showCollisions)
     end
-
     if allowRuntimeSwitch and getPropertyFromClass('flixel.FlxG', 'keys.justPressed.F3') then
         switchStageMode()
     end
 end
 
+function onUpdatePost(elapsed)
+    applyForcedPositions()
+end
+
+function onEvent(name, value1, value2)
+    if name == 'Change Character' then applyForcedPositions() end
+end
+
+function onTweenCompleted(tag)
+    if tag == 'fakerCamDrift' then cutscene.camDone = true end
+end
+
+function onTimerCompleted(tag)
+    if tag == 'fakerStartSong' and cutscene.state == 'looking' then startSongNow() end
+end
+
 function onStepHit()
-	if curStep == 536 then
-		if luaSpriteExists('fire') then
-			setProperty('fire.alpha', 1)
-			playAnim('fire', 'fireloop', true)
-		end
-	elseif curStep == 537 then
-		doTweenY('fireUp', 'fire', -10, 0.2, 'quadOut')
-	elseif curStep == 543 then
-		switchStageMode()
-		doTweenY('fireDown', 'fire', 1500, 0.9, 'quadInOut')
-  end
+    if curStep == 536 then
+        if luaSpriteExists('fire') then
+            setProperty('fire.alpha', 1)
+            playAnim('fire', 'fireloop', true)
+        end
+    elseif curStep == 537 then
+        doTweenY('fireUp', 'fire', -10, 0.2, 'quadOut')
+    elseif curStep == 543 then
+        switchStageMode()
+        doTweenY('fireDown', 'fire', 1500, 0.9, 'quadInOut')
+    end
+end
+
+function onDestroy()
+    runHaxeCode([[
+        try {
+            var f = game.variables.get('fakerLockFn');
+            if (f != null) FlxG.signals.postUpdate.remove(f);
+        } catch (e:Dynamic) {}
+    ]])
 end

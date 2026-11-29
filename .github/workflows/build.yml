@@ -3,7 +3,7 @@ name: Build
 on:
   push:
     branches:
-      - main
+      - organize
     tags:
       - 'v*'
     paths-ignore:

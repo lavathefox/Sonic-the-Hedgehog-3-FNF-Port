@@ -45,7 +45,7 @@ local alignRight = false
 local scoreDigits = 6
 local ringDigits = 3
 
-local debugMode = false
+local debugMode = true
 
 local timeLayoutFile = 'data/hud_time_layout.txt'
 local timeShift = {0, 0}
@@ -64,7 +64,7 @@ local overrides = {
 
 local pos = {
 	score = {51, 23}, time = {51, 74}, time2 = {60, 97},
-	rings = {51, 123}, misses2 = {60, 150}, life = {48, 600},
+	rings = {51, 120}, misses2 = {60, 150}, life = {48, 600},
 	scoreNum = {220, 23}, timeNum = {172, 72},
 	ringNum = {220, 120}, lifeNum = {140, 628}
 }
@@ -96,6 +96,19 @@ local exists = {}
 
 local songStarted, preTime = false, 0
 
+-- Set to true when the countdown is blocked and started manually later.
+-- While waiting, the HUD stays hidden and the timer does not run.
+local countdownBlocked = true
+-- Optional: hide the HUD until the countdown starts (off by default, because a
+-- custom countdown may never fire onCountdownStarted and the HUD would stay hidden)
+local hideUntilCountdown = false
+local waitingCountdown = hideUntilCountdown and countdownBlocked
+local countdownStarted = false
+
+-- Set by the player physics script when the player falls into a pit.
+-- A void death ignores the ring shield.
+voidDeath = false
+
 genieInfLives, genieInfRings, genieHideHud = false, false, false
 genieHideScore, genieHideLives, genieFreezeTime = false, false, false
 genieCDTime, genieNoBlink, genieDebug = false, false, false
@@ -105,6 +118,11 @@ genieNoExtraLife, genieKeepRings, genieNoShield = false, false, false
 genieNoPopups, genieNoPalette = false, false
 local timeHold = nil
 local lastSetLives, lastSetRings, palOff = 0, 0, false
+
+-- Sprite tag of the playable character (published by the physics script)
+local function playerTag()
+	return camPlayerName or 'boyfriend'
+end
 
 local function showPopups()
 	return popups and not genieNoPopups
@@ -193,17 +211,34 @@ local function livesPath(write)
 	return 'data/' .. livesFile
 end
 
+local saveName = 'sonicHUD'
+
+-- Native Psych save data: survives song restarts and works on every platform
+local function initLivesSave()
+	initSaveData(saveName, saveName)
+end
+
 local function saveLives(n)
+	initLivesSave()
+	setDataFromSave(saveName, 'lives', n)
+	flushSaveData(saveName)
+
+	-- The file is kept as a secondary copy (other scripts/states may read it)
 	local ok = saveFile(livesPath(true), tostring(n))
-	log('lives saved: ' .. n .. ' (' .. tostring(ok) .. ')')
+	log('lives saved: ' .. n .. ' (file: ' .. tostring(ok) .. ')')
 end
 
 local function loadLives()
-	local text = getTextFromFile(livesPath(false))
-	local n = nil
+	initLivesSave()
 
-	if type(text) == 'string' then
-		n = tonumber((string.gsub(text, '%s+', '')))
+	-- Save data wins; the file is only used if there is no save data yet
+	local n = tonumber(getDataFromSave(saveName, 'lives', nil))
+
+	if n == nil then
+		local text = getTextFromFile(livesPath(false))
+		if type(text) == 'string' then
+			n = tonumber((string.gsub(text, '%s+', '')))
+		end
 	end
 
 	if n == nil or n < 1 then
@@ -780,13 +815,20 @@ end
 local function updateHurt(elapsed)
 	if hurtTimer <= 0 then return end
 
+	local target = playerTag()
+
 	hurtTimer = hurtTimer - elapsed
 	flicker = not flicker
-	setProperty('boyfriend.visible', flicker)
+	setProperty(target .. '.visible', flicker)
+
+	-- Real invincibility: health can't drop below the shield value
+	if getProperty('health') < ringShieldHealth then
+		setProperty('health', ringShieldHealth)
+	end
 
 	if hurtTimer <= 0 then
 		hurtTimer = 0
-		setProperty('boyfriend.visible', true)
+		setProperty(target .. '.visible', true)
 	end
 end
 
@@ -829,8 +871,14 @@ function onCreatePost()
 	applyPalette()
 end
 
+function onCountdownStarted()
+	countdownStarted = true
+	waitingCountdown = false
+end
+
 function onSongStart()
 	songStarted = true
+	waitingCountdown = false -- safety net in case onCountdownStarted never fired
 	preTime = 0
 end
 
@@ -904,6 +952,7 @@ function onUpdate(elapsed)
 
 	setProperty('time2.alpha', getProperty('misses2.alpha'))
 
+	-- The timer runs on its own until the song starts (also when the countdown is blocked)
 	if not songStarted and not dead then
 		preTime = preTime + elapsed
 	end
@@ -926,7 +975,8 @@ function onUpdate(elapsed)
 		if palOff then clearPalette() else applyPalette() end
 	end
 
-	local hide = genieHideHud
+	-- Hidden by the genie flag or while waiting for a blocked countdown
+	local hide = genieHideHud or waitingCountdown
 	setProperty('score.visible', showScore and not hide and not genieHideScore)
 	setProperty('time.visible', not hide)
 	setProperty('hudlife.visible', showLives and not hide and not genieHideLives)
@@ -938,6 +988,8 @@ function onUpdate(elapsed)
 	if hide then
 		clearText('sonicrings')
 		clearText('sonictime')
+		clearText('soniclife')
+		clearText('sonicscore')
 	else
 		setText('sonicrings', rings, pos.ringNum, ringFont)
 		setTimeText(timeString())
@@ -971,7 +1023,8 @@ end
 function onGameOver()
 	if dead then return Function_Stop end
 
-	if ringShield and not genieNoShield and rings > 0 then
+	-- The ring shield never saves the player from a void death
+	if ringShield and not genieNoShield and not voidDeath and rings > 0 then
 		if not genieKeepRings then rings = 0 end
 		hurtTimer = genieInvTime > 0 and genieInvTime or invincibleTime
 		setProperty('health', ringShieldHealth)
@@ -981,6 +1034,7 @@ function onGameOver()
 	end
 
 	dead = true
+	setOnScripts('tailsDead', true) -- tells the physics script to stop
 
 	if not (practiceKeepsLives and practiceMode) and not genieInfLives then
 		lives = lives - 1
@@ -995,15 +1049,19 @@ function onGameOver()
 	end
 
 	if ringsLabel then setProperty('ringshud.color', whiteColor) end
-	setProperty('boyfriend.visible', true)
 
-	makeLuaSprite('tailsdeath', 'dead', getProperty('boyfriend.x'), getProperty('boyfriend.y'))
+	-- Spawn the death sprite on the real player sprite
+	local target = playerTag()
+	local x = getProperty(target .. '.x')
+	local y = getProperty(target .. '.y')
+
+	setProperty(target .. '.visible', false)
+
+	makeLuaSprite('tailsdeath', 'dead', x, y)
 	setProperty('tailsdeath.antialiasing', false)
 	setObjectCamera('tailsdeath', 'game')
 	setObjectOrder('tailsdeath', getObjectOrder('boyfriendGroup') + 1)
 	addLuaSprite('tailsdeath', true)
-
-	setProperty('boyfriend.visible', false)
 
 	freezeSong()
 	playSound('death', 1)

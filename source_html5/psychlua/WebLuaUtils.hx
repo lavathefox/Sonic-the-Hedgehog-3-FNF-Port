@@ -17,6 +17,7 @@ class WebLuaUtils
 	public static final Function_Continue:String = "##PSYCHLUA_FUNCTIONCONTINUE";
 	public static final Function_StopLua:String = "##PSYCHLUA_FUNCTIONSTOPLUA";
 	public static final Function_StopAll:String = "##PSYCHLUA_FUNCTIONSTOPALL";
+	public static final instanceMarker:String = "##PSYCHLUA_STRINGTOOBJ";
 
 	public static inline function variables():Map<String, Dynamic>
 		return MusicBeatState.getVariables();
@@ -147,7 +148,27 @@ class WebLuaUtils
 	{
 		var fn:Dynamic = Reflect.getProperty(obj, name);
 		if (fn == null || !Reflect.isFunction(fn)) return null;
-		return Reflect.callMethod(obj, fn, args == null ? [] : args);
+		return Reflect.callMethod(obj, fn, args == null ? [] : parseInstance(args));
+	}
+
+	public static function parseInstance(arg:Dynamic):Dynamic
+	{
+		if (Std.isOfType(arg, Array))
+		{
+			var list:Array<Dynamic> = arg;
+			return [for (v in list) parseInstance(v)];
+		}
+		if (!Std.isOfType(arg, String)) return arg;
+		var s:String = arg;
+		if (!s.startsWith(instanceMarker + "::")) return arg;
+		s = s.substr(instanceMarker.length + 2);
+		var last:Int = s.lastIndexOf("::");
+		if (last > -1)
+		{
+			var cls:Dynamic = Type.resolveClass(s.substr(last + 2));
+			return cls == null ? null : getProp(s.substr(0, last), cls);
+		}
+		return getProp(s);
 	}
 
 	public static function toArray(v:Dynamic):Array<Dynamic>

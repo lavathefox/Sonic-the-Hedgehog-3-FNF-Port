@@ -5,6 +5,7 @@ import api.OptionsAPI;
 import api.StatsAPI;
 import api.EventBus;
 import api.LogAPI;
+import api.SwitchAPI;
 
 class SonicLuaFunctions
 {
@@ -56,5 +57,21 @@ class SonicLuaFunctions
 		Lua_helper.add_callback(lua, "logWarn", function(message:String) LogAPI.warn(message));
 		Lua_helper.add_callback(lua, "logError", function(message:String) LogAPI.error(message));
 		Lua_helper.add_callback(lua, "logExport", function(path:String) return LogAPI.exportToFile(path));
+
+		Lua_helper.add_callback(lua, "switchIsSwitch", function() return SwitchAPI.isSwitch());
+		Lua_helper.add_callback(lua, "switchIsEmulator", function() return SwitchAPI.isEmulator());
+		Lua_helper.add_callback(lua, "switchIsDocked", function() return SwitchAPI.isDocked());
+		Lua_helper.add_callback(lua, "switchGetHorizonVersion", function() return SwitchAPI.getHorizonVersion());
+		Lua_helper.add_callback(lua, "switchGetHeapMB", function() return SwitchAPI.getHeapMB());
+		Lua_helper.add_callback(lua, "switchGetMemoryMB", function() return SwitchAPI.getMemoryMB());
+		Lua_helper.add_callback(lua, "switchGetDataDir", function() return SwitchAPI.getDataDir());
+		Lua_helper.add_callback(lua, "switchGetLogPath", function() return SwitchAPI.getLogPath());
+		Lua_helper.add_callback(lua, "switchGetInfoJSON", function() return SwitchAPI.getInfoJSON());
+		Lua_helper.add_callback(lua, "switchBreadcrumb", function(tag:String) SwitchAPI.breadcrumb(tag));
+		Lua_helper.add_callback(lua, "switchLog", function(message:String) SwitchAPI.logInfo(message));
+		Lua_helper.add_callback(lua, "switchLogWarn", function(message:String) SwitchAPI.logWarn(message));
+		Lua_helper.add_callback(lua, "switchGetConfig", function(key:String, ?fallback:Dynamic = null) return SwitchAPI.getConfig(key, fallback));
+		Lua_helper.add_callback(lua, "switchCollectGarbage", function() SwitchAPI.collectGarbage());
+		Lua_helper.add_callback(lua, "switchSetTargetFps", function(fps:Int) return SwitchAPI.setTargetFps(fps));
 	}
 }

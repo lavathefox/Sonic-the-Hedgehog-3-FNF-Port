@@ -128,7 +128,9 @@ class LuaVM
 			lua.lua_pushnil(L);
 		else if (Std.isOfType(v, Bool))
 			lua.lua_pushboolean(L, v);
-		else if (Std.isOfType(v, Int) || Std.isOfType(v, Float))
+		else if (Std.isOfType(v, Int))
+			lua.lua_pushinteger(L, v);
+		else if (Std.isOfType(v, Float))
 			lua.lua_pushnumber(L, v);
 		else if (Std.isOfType(v, String))
 			lua.lua_pushstring(L, ls(v));

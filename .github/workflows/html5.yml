@@ -95,9 +95,15 @@ jobs:
           cp -a source_html5/. source/funkin/
           echo "Overrides applied:"; (cd source_html5 && find . -type f)
 
+      - name: Hook Lua into PlayState
+        run: python3 setup/html5_hooks.py
+
       - name: Build HTML5
         run: haxelib run lime build html5 -release
-        
+
+      - name: Add fengari to the page
+        run: bash setup/html5_fengari.sh export/release/html5/bin
+
       - name: Copy songs next to the game (downloaded only when a song starts)
         run: |
           mkdir -p export/release/html5/bin/assets/songs

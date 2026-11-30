@@ -26,6 +26,9 @@ stage stages shared/stages
 stage weeks shared/weeks
 stage sounds shared/sounds
 stage music shared/music
+stage scripts shared/scripts
+stage custom_notetypes shared/custom_notetypes
+stage custom_events shared/custom_events
 stage fonts fonts
 stage songs songs
 

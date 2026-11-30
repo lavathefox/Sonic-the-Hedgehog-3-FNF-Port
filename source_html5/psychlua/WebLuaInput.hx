@@ -39,8 +39,8 @@ class WebLuaInput
 	{
 		switch (name.toLowerCase())
 		{
-			case "middle": return FlxG.mouse.middleJustPressed;
-			case "right": return FlxG.mouse.rightJustPressed;
+			case "middle": return FlxG.mouse.justPressedMiddle;
+			case "right": return FlxG.mouse.justPressedRight;
 		}
 		return FlxG.mouse.justPressed;
 	}

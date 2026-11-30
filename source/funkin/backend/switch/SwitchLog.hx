@@ -1,4 +1,4 @@
-package backend;
+package backend.switch;
 
 import haxe.PosInfos;
 import haxe.Timer;

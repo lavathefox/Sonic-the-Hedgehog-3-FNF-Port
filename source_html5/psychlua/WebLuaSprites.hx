@@ -80,6 +80,22 @@ class WebLuaSprites
 		return out;
 	}
 
+	static function playAnim(obj:String, name:String, force:Bool, reverse:Bool, start:Int):Bool
+	{
+		var o:Dynamic = WebLuaUtils.getObject(obj);
+		if (o == null) return false;
+		var pa:Dynamic = Reflect.field(o, "playAnim");
+		if (pa != null && Reflect.isFunction(pa))
+			Reflect.callMethod(o, pa, [name, force, reverse, start]);
+		else if (Reflect.field(o, "anim") != null)
+			o.anim.play(name, force, reverse, start);
+		else if (o.animation != null)
+			o.animation.play(name, force, reverse, start);
+		else
+			return false;
+		return true;
+	}
+
 	public static function register(vm:LuaVM):Void
 	{
 		vm.register("makeLuaSprite", function(a:Array<Dynamic>):Dynamic
@@ -243,21 +259,10 @@ class WebLuaSprites
 		});
 
 		vm.register("objectPlayAnimation", function(a:Array<Dynamic>):Dynamic
-		{
-			var o:Dynamic = WebLuaUtils.getObject(a.str(0, ""));
-			if (o == null) return false;
-			var name:String = a.str(1, "");
-			var force:Bool = a.bool(2, false);
-			var start:Int = a.integer(3, 0);
-			var pa:Dynamic = Reflect.field(o, "playAnim");
-			if (pa != null && Reflect.isFunction(pa))
-				Reflect.callMethod(o, pa, [name, force, false, start]);
-			else if (o.animation != null)
-				o.animation.play(name, force, false, start);
-			else
-				return false;
-			return true;
-		});
+			return playAnim(a.str(0, ""), a.str(1, ""), a.bool(2, false), false, a.integer(3, 0)));
+
+		vm.register("playAnim", function(a:Array<Dynamic>):Dynamic
+			return playAnim(a.str(0, ""), a.str(1, ""), a.bool(2, false), a.bool(3, false), a.integer(4, 0)));
 
 		vm.register("getMidpointX", function(a:Array<Dynamic>):Dynamic
 		{

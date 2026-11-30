@@ -1,10 +1,10 @@
 package psychlua;
 
 #if html5
+import backend.ClientPrefs;
 import backend.Conductor;
 import backend.Paths;
 import flixel.FlxG;
-import openfl.utils.AssetType;
 import openfl.utils.Assets;
 import states.PlayState;
 
@@ -25,23 +25,47 @@ class WebLua
 	public static function loadScript(path:String):Bool
 	{
 		if (!LuaVM.available() || !Assets.exists(path) || isRunning(path)) return false;
+		var src:String = Assets.getText(path);
+		if (src == null)
+		{
+			trace('[WebLua] ' + path + ' is not loaded yet');
+			return false;
+		}
 		var vm = new LuaVM();
 		registerApi(vm, path);
-		if (!vm.doString(Assets.getText(path), path))
+		if (!vm.doString(src, path))
 		{
 			vm.close();
 			return false;
 		}
 		scripts.push(vm);
 		paths.push(path);
+		vm.call("onCreate");
 		return true;
 	}
 
 	public static function loadFolder(dir:String):Int
 	{
 		var n:Int = 0;
-		for (p in Assets.list(AssetType.TEXT))
-			if (p.startsWith(dir) && p.endsWith(".lua") && loadScript(p)) n++;
+		var found:Array<String> = [for (p in Assets.list()) if (p.startsWith(dir) && p.endsWith(".lua")) p];
+		found.sort(function(a:String, b:String):Int return a < b ? -1 : (a > b ? 1 : 0));
+		for (p in found)
+			if (loadScript(p)) n++;
+		return n;
+	}
+
+	public static function loadGameScripts(song:String, stage:String, ?noteTypes:Array<String>, ?events:Array<String>):Int
+	{
+		var n:Int = loadFolder(Paths.getSharedPath('scripts/'));
+		if (loadScript(Paths.getSharedPath('stages/' + stage + '.lua'))) n++;
+		if (noteTypes != null)
+			for (t in noteTypes)
+				if (loadScript(Paths.getSharedPath('custom_notetypes/' + t + '.lua'))) n++;
+		if (events != null)
+			for (e in events)
+				if (loadScript(Paths.getSharedPath('custom_events/' + e + '.lua'))) n++;
+		n += loadFolder(Paths.getSharedPath('data/' + song + '/'));
+		trace('[WebLua] ' + n + ' script(s) loaded for ' + song);
 		return n;
 	}
 
@@ -105,6 +129,12 @@ class WebLua
 		vm.setGlobal("Function_StopAll", WebLuaUtils.Function_StopAll);
 		vm.setGlobal("scriptName", path);
 		vm.setGlobal("buildTarget", "browser");
+		vm.setGlobal("screenWidth", FlxG.width);
+		vm.setGlobal("screenHeight", FlxG.height);
+		vm.setGlobal("isStoryMode", PlayState.isStoryMode);
+		if (PlayState.SONG != null) vm.setGlobal("songName", PlayState.SONG.song);
+		vm.setGlobal("downscroll", Reflect.field(ClientPrefs.data, "downScroll") == true);
+		vm.setGlobal("middlescroll", Reflect.field(ClientPrefs.data, "middleScroll") == true);
 
 		vm.register("debugPrint", function(a:Array<Dynamic>):Dynamic
 		{
@@ -114,9 +144,19 @@ class WebLua
 		vm.register("getBuildTarget", function(a:Array<Dynamic>):Dynamic return "browser");
 
 		vm.register("getProperty", function(a:Array<Dynamic>):Dynamic
-			return WebLuaArgs.safe(WebLuaUtils.getProp(a.str(0, ""))));
+		{
+			var path:String = a.str(0, "");
+			var v:Dynamic = WebLuaUtils.getProp(path);
+			if (v == null) return null;
+			var plain:Dynamic = WebLuaArgs.safe(v);
+			return plain != null ? plain : WebLuaUtils.instanceMarker + "::" + path;
+		});
 		vm.register("setProperty", function(a:Array<Dynamic>):Dynamic
-			return WebLuaUtils.setProp(a.str(0, ""), a.length > 1 ? a[1] : null));
+		{
+			var v:Dynamic = a.length > 1 ? a[1] : null;
+			if (a.bool(3, false)) v = WebLuaUtils.parseInstance(v);
+			return WebLuaUtils.setProp(a.str(0, ""), v);
+		});
 		vm.register("getPropertyFromClass", function(a:Array<Dynamic>):Dynamic
 		{
 			var c:Dynamic = Type.resolveClass(a.str(0, ""));
@@ -125,7 +165,10 @@ class WebLua
 		vm.register("setPropertyFromClass", function(a:Array<Dynamic>):Dynamic
 		{
 			var c:Dynamic = Type.resolveClass(a.str(0, ""));
-			return c == null ? false : WebLuaUtils.setProp(a.str(1, ""), a.length > 2 ? a[2] : null, c);
+			if (c == null) return false;
+			var v:Dynamic = a.length > 2 ? a[2] : null;
+			if (a.bool(4, false)) v = WebLuaUtils.parseInstance(v);
+			return WebLuaUtils.setProp(a.str(1, ""), v, c);
 		});
 
 		vm.register("getPropertyFromGroup", function(a:Array<Dynamic>):Dynamic
@@ -144,7 +187,10 @@ class WebLua
 			if (grp == null) return false;
 			var idx:Int = a.integer(1, 0);
 			var item:Dynamic = (grp.members != null) ? grp.members[idx] : (Std.isOfType(grp, Array) ? grp[idx] : null);
-			return item == null ? false : WebLuaUtils.setProp(a.str(2, ""), a.length > 3 ? a[3] : null, item);
+			if (item == null) return false;
+			var v:Dynamic = a.length > 3 ? a[3] : null;
+			if (a.bool(5, false)) v = WebLuaUtils.parseInstance(v);
+			return WebLuaUtils.setProp(a.str(2, ""), v, item);
 		});
 
 		vm.register("callMethod", function(a:Array<Dynamic>):Dynamic
@@ -197,6 +243,7 @@ class WebLua
 		WebLuaTweens.register(vm);
 		WebLuaCamera.register(vm);
 		WebLuaInput.register(vm);
+		WebLuaGame.register(vm);
 		WebLuaSonic.register(vm);
 	}
 }

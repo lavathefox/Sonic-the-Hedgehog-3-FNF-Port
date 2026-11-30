@@ -133,7 +133,13 @@ class WebLuaText
 		{
 			var t:FlxText = text(a.str(0, ""));
 			if (t == null) return false;
-			t.alignment = FlxTextAlign.fromString(a.str(1, "left").toLowerCase());
+			switch (a.str(1, "left").toLowerCase())
+			{
+				case "center": t.alignment = FlxTextAlign.CENTER;
+				case "right": t.alignment = FlxTextAlign.RIGHT;
+				case "justify": t.alignment = FlxTextAlign.JUSTIFY;
+				default: t.alignment = FlxTextAlign.LEFT;
+			}
 			return true;
 		});
 	}

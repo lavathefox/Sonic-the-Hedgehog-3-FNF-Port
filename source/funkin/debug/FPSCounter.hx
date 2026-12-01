@@ -1,5 +1,6 @@
 package debug;
 
+import debug.Profiler.ProfilerSection;
 import flixel.FlxG;
 import haxe.Timer;
 import openfl.Lib;
@@ -17,6 +18,18 @@ enum abstract DebugMode(Int) from Int to Int
 	var NORMAL = 1;
 	var DETAILED = 2;
 	var FULL = 3;
+
+	@:op(A < B) static inline function lt(a:DebugMode, b:DebugMode):Bool
+		return (a : Int) < (b : Int);
+
+	@:op(A <= B) static inline function lte(a:DebugMode, b:DebugMode):Bool
+		return (a : Int) <= (b : Int);
+
+	@:op(A > B) static inline function gt(a:DebugMode, b:DebugMode):Bool
+		return (a : Int) > (b : Int);
+
+	@:op(A >= B) static inline function gte(a:DebugMode, b:DebugMode):Bool
+		return (a : Int) >= (b : Int);
 
 	public function label():String
 	{
@@ -430,7 +443,10 @@ class FPSCounter extends Sprite
 
 	function set_mode(value:DebugMode):DebugMode
 	{
-		mode = value < 0 ? 0 : (value > 3 ? 3 : value);
+		final raw:Int = value;
+		final clamped:Int = raw < 0 ? 0 : (raw > 3 ? 3 : raw);
+
+		mode = clamped;
 
 		applyMode();
 		saveMode();

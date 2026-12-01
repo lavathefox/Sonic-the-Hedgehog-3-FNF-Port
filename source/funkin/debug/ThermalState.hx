@@ -11,6 +11,18 @@ enum abstract ThermalState(Int) from Int to Int
 	var EMERGENCY = 5;
 	var SHUTDOWN = 6;
 
+	@:op(A < B) static inline function lt(a:ThermalState, b:ThermalState):Bool
+		return (a : Int) < (b : Int);
+
+	@:op(A <= B) static inline function lte(a:ThermalState, b:ThermalState):Bool
+		return (a : Int) <= (b : Int);
+
+	@:op(A > B) static inline function gt(a:ThermalState, b:ThermalState):Bool
+		return (a : Int) > (b : Int);
+
+	@:op(A >= B) static inline function gte(a:ThermalState, b:ThermalState):Bool
+		return (a : Int) >= (b : Int);
+
 	public function label():String
 	{
 		return switch (this)

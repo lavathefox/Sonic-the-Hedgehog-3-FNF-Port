@@ -11,6 +11,18 @@ enum abstract QualityLevel(Int) from Int to Int
 	var MEDIUM = 1;
 	var LOW = 2;
 
+	@:op(A < B) static inline function lt(a:QualityLevel, b:QualityLevel):Bool
+		return (a : Int) < (b : Int);
+
+	@:op(A <= B) static inline function lte(a:QualityLevel, b:QualityLevel):Bool
+		return (a : Int) <= (b : Int);
+
+	@:op(A > B) static inline function gt(a:QualityLevel, b:QualityLevel):Bool
+		return (a : Int) > (b : Int);
+
+	@:op(A >= B) static inline function gte(a:QualityLevel, b:QualityLevel):Bool
+		return (a : Int) >= (b : Int);
+
 	public function label():String
 	{
 		return switch (this)

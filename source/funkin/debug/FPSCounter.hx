@@ -51,6 +51,8 @@ class FPSCounter extends Sprite
 
 	public static var safeInsetX:Float = #if mobile 24 #else 0 #end;
 
+	public static var topInset(default, set):Float = 0;
+
 	static inline var PADDING:Int = 4;
 	static inline var MAX_LINE_LENGTH:Int = 90;
 	static inline var SAVE_KEY:String = 'debugOverlayMode';
@@ -427,7 +429,20 @@ class FPSCounter extends Sprite
 	function positionOverlay():Void
 	{
 		x = baseX + safeInsetX;
-		y = baseY;
+		y = baseY + topInset;
+	}
+
+	static function set_topInset(value:Float):Float
+	{
+		if (topInset == value)
+			return value;
+
+		topInset = value;
+
+		if (instance != null)
+			instance.positionOverlay();
+
+		return value;
 	}
 
 	function applyScale():Void

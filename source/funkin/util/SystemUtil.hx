@@ -16,6 +16,9 @@ import sys.io.File;
 import external.windows.WinAPI;
 #end
 
+#if (cpp && !windows)
+@:cppInclude('unistd.h')
+#end
 class SystemUtil
 {
     public static var lastError(default, null):String = "";
@@ -167,8 +170,8 @@ class SystemUtil
     {
         #if (windows && cpp)
         return WinAPI.getProcessID();
-        #elseif sys
-        return Sys.getPid();
+        #elseif cpp
+        return untyped __cpp__('(int)getpid()');
         #else
         return -1;
         #end

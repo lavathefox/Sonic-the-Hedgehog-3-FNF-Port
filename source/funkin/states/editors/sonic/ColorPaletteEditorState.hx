@@ -1,4 +1,4 @@
-package states.editors;
+package states.editors.sonic;
 
 class ColorPaletteEditorState extends SonicEditorBase
 {

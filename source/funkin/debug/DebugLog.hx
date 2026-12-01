@@ -9,6 +9,18 @@ enum abstract LogLevel(Int) from Int to Int
 	var WARN = 1;
 	var ERROR = 2;
 
+	@:op(A < B) static inline function lt(a:LogLevel, b:LogLevel):Bool
+		return (a : Int) < (b : Int);
+
+	@:op(A <= B) static inline function lte(a:LogLevel, b:LogLevel):Bool
+		return (a : Int) <= (b : Int);
+
+	@:op(A > B) static inline function gt(a:LogLevel, b:LogLevel):Bool
+		return (a : Int) > (b : Int);
+
+	@:op(A >= B) static inline function gte(a:LogLevel, b:LogLevel):Bool
+		return (a : Int) >= (b : Int);
+
 	public function label():String
 	{
 		return switch (this)

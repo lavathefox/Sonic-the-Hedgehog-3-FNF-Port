@@ -24,8 +24,8 @@ static double debug_ios_stat(int which)
 
 	switch (which)
 	{
-		case 0: -- battery level 0..1 (-1 = unknown)
-		case 1: -- battery state: 0 unknown, 1 unplugged, 2 charging, 3 full
+		case 0:
+		case 1:
 		{
 			if (deviceClass == 0)
 				return -1;
@@ -42,19 +42,19 @@ static double debug_ios_stat(int which)
 			return -1;
 			#endif
 		}
-		case 2: -- thermal state: 0 nominal, 1 fair, 2 serious, 3 critical
+		case 2:
 			return (double)((long(*)(id, SEL))objc_msgSend)(info, sel_registerName("thermalState"));
-		case 3: -- low power mode
+		case 3:
 			return ((BOOL(*)(id, SEL))objc_msgSend)(info, sel_registerName("isLowPowerModeEnabled")) ? 1 : 0;
-		case 4: -- bytes the app can still allocate before jetsam kills it (iOS 13+)
+		case 4:
 		{
 			typedef size_t (*available_fn)(void);
 			available_fn fn = (available_fn)dlsym(RTLD_DEFAULT, "os_proc_available_memory");
 			return fn ? (double)fn() : -1;
 		}
-		case 5: -- physical memory
+		case 5:
 			return (double)((unsigned long long(*)(id, SEL))objc_msgSend)(info, sel_registerName("physicalMemory"));
-		case 6: -- active cores
+		case 6:
 			return (double)((unsigned long(*)(id, SEL))objc_msgSend)(info, sel_registerName("activeProcessorCount"));
 	}
 

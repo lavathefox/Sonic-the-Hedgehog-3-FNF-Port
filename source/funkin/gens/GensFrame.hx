@@ -4,18 +4,12 @@ import flixel.FlxG;
 import flixel.FlxSprite;
 import flixel.addons.display.FlxRuntimeShader;
 import backend.Conductor;
-import backend.Difficulty;
-import backend.Mods;
-import backend.Song;
-import backend.WeekData;
-import flixel.FlxState;
+import debug.FPSCounter;
 import flixel.input.keyboard.FlxKey;
 import flixel.system.scaleModes.BaseScaleMode;
 import flixel.system.scaleModes.FillScaleMode;
 import flixel.system.scaleModes.RatioScaleMode;
-import haxe.Json;
 import haxe.Timer;
-import haxe.crypto.Sha256;
 import haxe.io.Bytes;
 import haxe.io.Path;
 import lime.app.Application;
@@ -39,7 +33,6 @@ import openfl.text.TextFieldAutoSize;
 import openfl.text.TextFormat;
 import openfl.ui.Keyboard;
 import states.GensIdleState;
-import states.LoadingState;
 import states.PlayState;
 import save.Save;
 import states.Sonic3TitleStateV2;
@@ -129,7 +122,6 @@ class GensFrame extends Sprite
 
 	static var baseFps0:Int = 0;
 	static var origAA:Null<Bool> = null;
-	static var fixSum:Bool = true;
 	static var hitBackup:Float = -1;
 
 	static final RENDER_FRAG:String = "#pragma header\n"
@@ -199,11 +191,6 @@ class GensFrame extends Sprite
 	var pendingPath:String = null;
 	var pendingSaveAs:String = null;
 	var pendingLoadFrom:String = null;
-	var pendingMusic:Dynamic = null;
-	var pendingPlay:Dynamic = null;
-	var oldPlay:PlayState = null;
-	var playWait:Int = 0;
-	var musicWait:Int = 0;
 	var keysLocked:Bool = false;
 	var restoreKeys:Bool = false;
 	var configured:Bool = false;
@@ -296,6 +283,7 @@ class GensFrame extends Sprite
 		mouseEnabled = false;
 
 		ensureRomCopy();
+		GensSaveState.configure(ROM_FILE, function() return dirOf(0), showMsg, resumeGame);
 
 		osdShadow = mkTF("", true, 16);
 		osdShadow.textColor = 0x000000;
@@ -365,7 +353,7 @@ class GensFrame extends Sprite
 		return m;
 	}
 
-		function flag(label:String, key:String, def:Bool, ?onChange:Bool->Void, ?enabled:Void->Bool):MenuItem
+	function flag(label:String, key:String, def:Bool, ?onChange:Bool->Void, ?enabled:Void->Bool):MenuItem
 	{
 		var name = plain(label);
 		return MenuItem.check(label, cfg(key, def) == true, function(v:Bool)
@@ -377,7 +365,7 @@ class GensFrame extends Sprite
 		}, enabled);
 	}
 
-		function choice(labels:Array<String>, key:String, def:Int, onSelect:Int->Void):Array<MenuItem>
+	function choice(labels:Array<String>, key:String, def:Int, onSelect:Int->Void):Array<MenuItem>
 	{
 		return MenuItem.radios(labels, Std.int(cfg(key, def)), function(i:Int)
 		{
@@ -646,7 +634,7 @@ class GensFrame extends Sprite
 	function applyAll():Void
 	{
 		FlxG.autoPause = cfg("autopause", FlxG.autoPause) == true;
-		fixSum = cfg("fixsum", true) == true;
+		GensSaveState.tolerant = cfg("fixsum", true) == true;
 		spriteLimit = cfg("spritelimit", true) == true;
 		FlxG.fixedTimestep = cfg("perfectsync", false) == true;
 		FlxG.sound.muted = cfg("snd_enable", true) == false;
@@ -859,7 +847,18 @@ class GensFrame extends Sprite
 			lines.push("[Z80] MASTER VOL: " + Math.round(FlxG.sound.volume * 100) + "%   MUTED: " + FlxG.sound.muted);
 		}
 		dbgTf.visible = lines.length > 0 && barVisible();
-		if (dbgTf.visible) dbgTf.text = lines.join("\n");
+		if (dbgTf.visible)
+		{
+			dbgTf.text = lines.join("\n");
+			placeDebug();
+		}
+	}
+
+	function placeDebug():Void
+	{
+		var top:Float = barVisible() ? BAR_H : 0;
+		var counter = FPSCounter.instance;
+		dbgTf.y = Math.round((counter != null && counter.visible ? counter.y + counter.height : top) + 4);
 	}
 
 	function geniePut(key:String, v:Dynamic):Void
@@ -1067,7 +1066,7 @@ class GensFrame extends Sprite
 		openDialog("System Info", [
 			rHead("Game"),
 			rInfo("ROM: " + (romLoaded ? ROM_FILE : "(none)")),
-			rInfo("State slot: " + slot + (stateExists(slot) ? " (saved)" : " (empty)")),
+			rInfo("State slot: " + slot + (GensSaveState.exists(slot) ? " (saved)" : " (empty)")),
 			rInfo("Game save slot: " + Save.currentSlot),
 			rInfo("Uptime: " + Std.int(secs / 60) + " min " + (secs % 60) + " s"),
 			rHead("Video"),
@@ -1092,6 +1091,7 @@ class GensFrame extends Sprite
 		if (!romLoaded) return;
 		closeAll();
 		resumeGame();
+		GensSaveState.cancel();
 		if (FlxG.sound.music != null) FlxG.sound.music.stop();
 		msg("HARD RESET");
 		FlxG.switchState(new Sonic3TitleStateV2());
@@ -1278,7 +1278,7 @@ class GensFrame extends Sprite
 			rCheck("Auto Fix Checksum (tolerant state loading)", cfg("fixsum", true) == true, true, function(v:Bool)
 			{
 				setCfg("fixsum", v);
-				fixSum = v;
+				GensSaveState.tolerant = v;
 			}),
 			rCheck("Perfect Synchro (fixed timestep)", cfg("perfectsync", false) == true, false, function(v:Bool)
 			{
@@ -1453,8 +1453,8 @@ class GensFrame extends Sprite
 		osd.y = sh - 38;
 		osdShadow.x = osd.x + 1;
 		osdShadow.y = osd.y + 1;
-		if (Main.fpsVar != null) Main.fpsVar.y = (vis ? BAR_H : 0) + 3;
-		dbgTf.y = (vis ? BAR_H : 0) + 28;
+		FPSCounter.topInset = vis ? BAR_H : 0;
+		placeDebug();
 	}
 
 	function onResize(_:Event):Void
@@ -1662,7 +1662,10 @@ class GensFrame extends Sprite
 	function refreshSlotLabels():Void
 	{
 		for (i in 0...slotItems.length)
-			slotItems[i].text = i + (stateExists(i) ? "  (saved)" : "");
+		{
+			var info = GensSaveState.info(i);
+			slotItems[i].text = i + (info.exists ? "  (" + info.label + ")" : "");
+		}
 	}
 
 	function nextSel(p:Panel, from:Int, dir:Int):Int
@@ -1959,14 +1962,15 @@ class GensFrame extends Sprite
 			var p = pendingSaveAs;
 			pendingSaveAs = null;
 			if (Path.extension(p) == "") p += ".gs" + slot;
-			msg(writeState(p) ? "STATE SAVED: " + Path.withoutDirectory(p).toUpperCase() : "STATE SAVE FAILED");
+			GensSaveState.saveAs(p);
+			refreshSlotLabels();
 		}
 
 		if (pendingLoadFrom != null)
 		{
 			var p = pendingLoadFrom;
 			pendingLoadFrom = null;
-			loadStateFile(p, Path.withoutDirectory(p).toUpperCase());
+			if (romLoaded) GensSaveState.loadFrom(p, Path.withoutDirectory(p).toUpperCase());
 		}
 
 		if (configured)
@@ -1980,24 +1984,7 @@ class GensFrame extends Sprite
 				dbgTf.visible = false;
 		}
 
-		if (pendingPlay != null)
-		{
-			var pi = PlayState.instance;
-			if (--playWait <= 0)
-				pendingPlay = null;
-			else if (pi != null && pi != oldPlay && Std.isOfType(FlxG.state, PlayState) && !pi.startingSong)
-			{
-				applyPlayStats(pi, pendingPlay);
-				pendingPlay = null;
-				oldPlay = null;
-			}
-		}
-
-		if (pendingMusic != null && --musicWait <= 0)
-		{
-			restoreMusic(pendingMusic);
-			pendingMusic = null;
-		}
+		GensSaveState.update();
 
 		var vis = barVisible();
 		if (vis != lastVis)
@@ -2055,267 +2042,17 @@ class GensFrame extends Sprite
 		Sys.exit(0);
 	}
 
-	static inline var STATE_VERSION:Int = 1;
-
-	static function stateName():String
-		return Path.withoutExtension(ROM_FILE);
-
-	static function stateFile(n:Int):String
-		return Path.join([dirOf(0), stateName() + ".gs" + n]);
-
-	static function stateExists(n:Int):Bool
-	{
-		try
-		{
-			return FileSystem.exists(stateFile(n));
-		}
-		catch (e:Dynamic) {}
-		return false;
-	}
-
-	function buildState():String
-	{
-		var cls:String = FlxG.state != null ? Type.getClassName(Type.getClass(FlxG.state)) : null;
-		var music:Dynamic = null;
-		if (FlxG.sound.music != null && FlxG.sound.music.playing)
-			music = {time: FlxG.sound.music.time, volume: FlxG.sound.music.volume};
-
-		var play:Dynamic = null;
-		var pi = PlayState.instance;
-		if (Std.isOfType(FlxG.state, PlayState) && pi != null && !pi.isDead && !pi.endingSong && PlayState.SONG != null)
-		{
-			var ratings:Array<Int> = [];
-			for (r in pi.ratingsData) ratings.push(r.hits);
-			var pos:Float = Conductor.songPosition;
-			if (pos < 0) pos = 0;
-			play = {
-				song: Song.loadedSongName,
-				diffPath: Difficulty.getFilePath(),
-				diffList: Difficulty.list.copy(),
-				mod: Mods.currentModDirectory,
-				story: PlayState.isStoryMode,
-				week: PlayState.storyWeek,
-				playlist: PlayState.storyPlaylist.copy(),
-				difficulty: PlayState.storyDifficulty,
-				campaignScore: PlayState.campaignScore,
-				campaignMisses: PlayState.campaignMisses,
-				deaths: PlayState.deathCounter,
-				position: pos,
-				score: pi.songScore,
-				hits: pi.songHits,
-				misses: pi.songMisses,
-				combo: pi.combo,
-				health: pi.health,
-				played: pi.totalPlayed,
-				notesHit: pi.totalNotesHit,
-				ratings: ratings
-			};
-		}
-
-		var body:Dynamic = {
-			version: STATE_VERSION,
-			play: play,
-			rom: ROM_FILE,
-			time: Date.now().toString(),
-			stateClass: cls,
-			slot: Save.currentSlot,
-			progress: Json.parse(Json.stringify(Save.data)),
-			music: music
-		};
-		var payload = Json.stringify(body);
-		return Json.stringify({checksum: Sha256.encode(payload), payload: payload});
-	}
-
-	function writeState(path:String):Bool
-	{
-		try
-		{
-			var dir = Path.directory(path);
-			if (dir != "" && !FileSystem.exists(dir)) FileSystem.createDirectory(dir);
-			var tmp = path + ".tmp";
-			File.saveContent(tmp, buildState());
-			if (readState(tmp) == null)
-			{
-				FileSystem.deleteFile(tmp);
-				return false;
-			}
-			if (FileSystem.exists(path)) FileSystem.deleteFile(path);
-			FileSystem.rename(tmp, path);
-			return true;
-		}
-		catch (e:Dynamic) {}
-		return false;
-	}
-
-	static function readState(path:String):Dynamic
-	{
-		try
-		{
-			if (!FileSystem.exists(path) || FileSystem.isDirectory(path)) return null;
-			var env:Dynamic = Json.parse(File.getContent(path));
-			if (env == null || !Std.isOfType(env.payload, String) || !Std.isOfType(env.checksum, String)) return null;
-			var payload:String = env.payload;
-			if (!fixSum && Sha256.encode(payload) != env.checksum) return null;
-			var body:Dynamic = Json.parse(payload);
-			if (body == null || body.version != STATE_VERSION) return null;
-			return body;
-		}
-		catch (e:Dynamic) {}
-		return null;
-	}
-
-	function applyState(body:Dynamic):Bool
-	{
-		try
-		{
-			var want:Int = body.slot == null ? -1 : Std.int(body.slot);
-			if (want >= 0 && want != Save.currentSlot) Save.changeSlot(want, true);
-			Save.clear();
-			var prog:Dynamic = body.progress;
-			if (prog != null)
-				for (k in Reflect.fields(prog))
-					Save.set(k, Reflect.field(prog, k));
-			Main.flushProgress();
-		}
-		catch (e:Dynamic)
-		{
-			return false;
-		}
-
-		if (body.play != null && restorePlay(body.play))
-		{
-			resumeGame();
-			pendingMusic = null;
-			return true;
-		}
-
-		var next:FlxState = null;
-		var name:String = body.stateClass == null ? "" : Std.string(body.stateClass);
-		var unsafe = name == "" || name.indexOf("PlayState") >= 0 || name.indexOf("Charting") >= 0 || name.indexOf("Loading") >= 0;
-		if (!unsafe)
-		{
-			var cls:Class<Dynamic> = Type.resolveClass(name);
-			if (cls != null)
-			{
-				try
-				{
-					next = cast Type.createInstance(cls, []);
-				}
-				catch (e:Dynamic)
-				{
-					next = null;
-				}
-			}
-		}
-		if (next == null) next = new Sonic3TitleStateV2();
-
-		resumeGame();
-		pendingMusic = body.music;
-		musicWait = 3;
-		FlxG.switchState(next);
-		return true;
-	}
-
-	function restorePlay(p:Dynamic):Bool
-	{
-		try
-		{
-			var song:String = Std.string(p.song);
-			Mods.currentModDirectory = Std.string(p.mod);
-			PlayState.isStoryMode = p.story == true;
-			PlayState.storyWeek = Std.int(p.week);
-			PlayState.storyPlaylist = p.playlist;
-			PlayState.storyDifficulty = Std.int(p.difficulty);
-			PlayState.campaignScore = Std.int(p.campaignScore);
-			PlayState.campaignMisses = Std.int(p.campaignMisses);
-			PlayState.deathCounter = Std.int(p.deaths);
-			PlayState.changedDifficulty = false;
-			PlayState.chartingMode = false;
-			PlayState.seenCutscene = true;
-			if (p.diffList != null) Difficulty.list = p.diffList;
-			if (PlayState.isStoryMode) WeekData.reloadWeekFiles(true);
-			Song.loadFromJson(song + Std.string(p.diffPath), song);
-			var pos:Float = p.position;
-			PlayState.startOnTime = pos > 0 ? pos : 0;
-			oldPlay = PlayState.instance;
-			pendingPlay = p;
-			playWait = 3600;
-			if (FlxG.sound.music != null) FlxG.sound.music.stop();
-			LoadingState.prepareToSong();
-			LoadingState.loadAndSwitchState(new PlayState(), false, false);
-			return true;
-		}
-		catch (e:Dynamic)
-		{
-			pendingPlay = null;
-		}
-		return false;
-	}
-
-	function applyPlayStats(pi:PlayState, p:Dynamic):Void
-	{
-		try
-		{
-			pi.songScore = Std.int(p.score);
-			pi.songHits = Std.int(p.hits);
-			pi.songMisses = Std.int(p.misses);
-			pi.combo = Std.int(p.combo);
-			pi.totalPlayed = Std.int(p.played);
-			pi.totalNotesHit = p.notesHit;
-			var rs:Array<Dynamic> = p.ratings;
-			if (rs != null)
-				for (i in 0...rs.length)
-					if (i < pi.ratingsData.length) pi.ratingsData[i].hits = Std.int(rs[i]);
-			pi.health = p.health;
-			pi.RecalculateRating(false, false);
-		}
-		catch (e:Dynamic) {}
-	}
-
-	function restoreMusic(m:Dynamic):Void
-	{
-		try
-		{
-			if (FlxG.sound.music == null) return;
-			if (m.time != null && m.time < FlxG.sound.music.length) FlxG.sound.music.time = m.time;
-		}
-		catch (e:Dynamic) {}
-	}
-
-	function loadStateFile(path:String, label:String):Void
-	{
-		if (!romLoaded) return;
-		if (!FileSystem.exists(path))
-		{
-			msg("STATE NOT FOUND");
-			return;
-		}
-		var body = readState(path);
-		if (body == null)
-		{
-			msg("STATE IS CORRUPT");
-			return;
-		}
-		msg(applyState(body) ? "STATE LOADED: " + label : "STATE LOAD FAILED");
-	}
-
 	function saveState():Void
 	{
 		if (!romLoaded) return;
-		msg(writeState(stateFile(slot)) ? "STATE " + slot + " SAVED" : "STATE " + slot + " SAVE FAILED");
+		GensSaveState.save(slot);
 		refreshSlotLabels();
 	}
 
 	function loadState():Void
 	{
 		if (!romLoaded) return;
-		var f = stateFile(slot);
-		if (!FileSystem.exists(f))
-		{
-			msg("STATE " + slot + " NOT FOUND");
-			return;
-		}
-		loadStateFile(f, "STATE " + slot);
+		GensSaveState.load(slot);
 	}
 
 	function saveStateAs():Void
@@ -2338,7 +2075,7 @@ class GensFrame extends Sprite
 		{
 			dialogClosed = true;
 		});
-		fd.browse(FileDialogType.SAVE, "gs0;gs1;gs2;gs3;gs4;gs5;gs6;gs7;gs8;gs9", stateFile(slot), "Save State as");
+		fd.browse(FileDialogType.SAVE, "gs0;gs1;gs2;gs3;gs4;gs5;gs6;gs7;gs8;gs9", GensSaveState.file(slot), "Save State as");
 	}
 
 	function loadStateAs():Void
@@ -2356,7 +2093,7 @@ class GensFrame extends Sprite
 		{
 			dialogClosed = true;
 		});
-		fd.browse(FileDialogType.OPEN, "gs0;gs1;gs2;gs3;gs4;gs5;gs6;gs7;gs8;gs9", stateFile(slot), "Load State");
+		fd.browse(FileDialogType.OPEN, "gs0;gs1;gs2;gs3;gs4;gs5;gs6;gs7;gs8;gs9", GensSaveState.file(slot), "Load State");
 	}
 
 	function changeSlot(d:Int):Void
@@ -2414,6 +2151,7 @@ class GensFrame extends Sprite
 		closeAll();
 		resumeGame();
 		romLoaded = false;
+		GensSaveState.cancel();
 		if (FlxG.sound.music != null) FlxG.sound.music.stop();
 		setTitle("Gens - Idle");
 		msg("ROM CLOSED");

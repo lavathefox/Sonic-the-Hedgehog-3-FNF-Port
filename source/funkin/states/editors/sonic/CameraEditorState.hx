@@ -146,6 +146,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	var popup:FlxGroup;
 	var modal:Bool = false;
+	var popupClosing:Bool = false;
 
 	var dragKey:Int = -1;
 	var dragGrab:Float = 0;
@@ -741,6 +742,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	function askSave(reason:String)
 	{
 		modal = true;
+		popup.visible = true;
 		uiBox.active = false;
 
 		var w:Int = 460;
@@ -787,6 +789,13 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function closePopup()
 	{
+		popupClosing = true;
+		popup.visible = false;
+	}
+
+	function finishClosePopup()
+	{
+		popupClosing = false;
 		for (m in popup.members)
 			if (m != null) m.destroy();
 		popup.clear();
@@ -1429,6 +1438,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	override function update(elapsed:Float)
 	{
+		if (popupClosing) finishClosePopup();
+
 		var typing:Bool = PsychUIInputText.focusOn != null;
 		ClientPrefs.toggleVolumeKeys(!typing);
 

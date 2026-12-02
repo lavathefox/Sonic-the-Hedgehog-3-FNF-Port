@@ -1,8 +1,8 @@
 package states.editors.sonic;
 
 import flash.net.FileFilter;
-import flixel.FlxCamera;
 import flixel.FlxBasic;
+import flixel.FlxCamera;
 import flixel.group.FlxGroup;
 import flixel.sound.FlxSound;
 import flixel.tweens.FlxEase;
@@ -479,10 +479,52 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function easeOf(name:String):Float->Float
 	{
-		if (name == 'linear') return function(v:Float) return v;
-		var fn:Dynamic = Reflect.getProperty(FlxEase, name);
-		if (fn == null) return function(v:Float) return v;
-		return fn;
+		if (name == null) return FlxEase.linear;
+		return switch (name)
+		{
+			case 'quadIn': FlxEase.quadIn;
+			case 'quadOut': FlxEase.quadOut;
+			case 'quadInOut': FlxEase.quadInOut;
+			case 'cubeIn': FlxEase.cubeIn;
+			case 'cubeOut': FlxEase.cubeOut;
+			case 'cubeInOut': FlxEase.cubeInOut;
+			case 'sineIn': FlxEase.sineIn;
+			case 'sineOut': FlxEase.sineOut;
+			case 'sineInOut': FlxEase.sineInOut;
+			case 'expoOut': FlxEase.expoOut;
+			case 'backOut': FlxEase.backOut;
+			case 'elasticOut': FlxEase.elasticOut;
+			case 'bounceOut': FlxEase.bounceOut;
+			default: FlxEase.linear;
+		}
+	}
+
+	function nz(v:Dynamic, def:Float):Float
+	{
+		if (v == null) return def;
+		var f:Float = Std.parseFloat(Std.string(v));
+		return (Math.isNaN(f) || !Math.isFinite(f)) ? def : f;
+	}
+
+	function sanitizeKeys()
+	{
+		var out:Array<CamKey> = [];
+		for (item in keys)
+		{
+			if (item == null) continue;
+			var d:Dynamic = item;
+			out.push({
+				t: nz(d.t, 0),
+				x: nz(d.x, 0),
+				y: nz(d.y, 0),
+				zoom: Math.max(0.1, nz(d.zoom, 1)),
+				angle: nz(d.angle, 0),
+				ease: d.ease == null ? 'linear' : Std.string(d.ease),
+				focus: d.focus == null ? 'free' : Std.string(d.focus)
+			});
+		}
+		keys = out;
+		sel = Std.int(Math.min(sel, keys.length - 1));
 	}
 
 	function evalAt(t:Float):CamValue
@@ -513,6 +555,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function applyCamera()
 	{
+		if (viewCam == null || viewCam.scroll == null || hud == null || safeFrame == null) return;
 		var v:CamValue = evalAt(curTime);
 		viewCam.scroll.set(v.x - PW / 2, v.y - PH / 2);
 		viewCam.zoom = Math.max(0.05, 0.5 * v.zoom);
@@ -569,8 +612,15 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (sel < 0) return;
 		snap();
 		var src:CamKey = keys[sel];
-		var k:CamKey = Json.parse(Json.stringify(src));
-		k.t = r2(findKeyNear(curTime) >= 0 ? src.t + 0.5 : curTime);
+		var k:CamKey = {
+			t: r2(findKeyNear(curTime) >= 0 ? src.t + 0.5 : curTime),
+			x: src.x,
+			y: src.y,
+			zoom: src.zoom,
+			angle: src.angle,
+			ease: src.ease,
+			focus: src.focus
+		};
 		keys.push(k);
 		sel = keys.length - 1;
 		sortKeys();
@@ -651,6 +701,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (undoStack.length == 0) return;
 		redoStack.push(Json.stringify(keys));
 		keys = Json.parse(undoStack.pop());
+		sanitizeKeys();
 		sel = Std.int(Math.min(sel, keys.length - 1));
 		unsaved = true;
 		loadInspector();
@@ -662,6 +713,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (redoStack.length == 0) return;
 		undoStack.push(Json.stringify(keys));
 		keys = Json.parse(redoStack.pop());
+		sanitizeKeys();
 		sel = Std.int(Math.min(sel, keys.length - 1));
 		unsaved = true;
 		loadInspector();
@@ -1066,6 +1118,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			});
 		snap();
 		keys = out;
+		sanitizeKeys();
 		sortKeys();
 		sel = keys.length > 0 ? 0 : -1;
 		loadInspector();
@@ -1641,6 +1694,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (voices != null) voices.destroy();
 		if (viewCam != null) FlxG.cameras.remove(viewCam);
 		if (overlayCam != null) FlxG.cameras.remove(overlayCam);
+		viewCam = null;
+		overlayCam = null;
 		super.destroy();
 	}
 }

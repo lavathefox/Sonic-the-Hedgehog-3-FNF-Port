@@ -10,6 +10,12 @@ import haxe.Json;
 import haxe.Timer;
 import haxe.io.Path;
 import openfl.geom.Rectangle;
+import flixel.graphics.FlxGraphic;
+import flixel.graphics.frames.FlxAtlasFrames;
+#if sys
+import sys.FileSystem;
+import sys.io.File;
+#end
 import states.editors.content.FileDialogHandler;
 import states.editors.content.Prompt;
 
@@ -74,11 +80,21 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	static final FOCUS:Array<String> = ['free', 'bf', 'dad', 'gf'];
 	static final LANES:Array<String> = ['Cam X', 'Cam Y', 'Zoom', 'Angle'];
 
-	static final BF_POS:Array<Float> = [880, 400];
-	static final DAD_POS:Array<Float> = [360, 400];
-	static final GF_POS:Array<Float> = [620, 330];
 
 	static inline var NO_CHART_TEXT:String = 'No chart loaded.\nUse "Open Chart..." to load a Psych .json chart.';
+
+	var bfPos:Array<Float> = [880, 400];
+	var dadPos:Array<Float> = [360, 400];
+	var gfPos:Array<Float> = [620, 330];
+	var defView:CamValue = {x: 640, y: 360, zoom: 1, angle: 0};
+	var stageZoom:Float = 1;
+	var worldGrid:FlxSprite;
+	var worldLayer:FlxGroup;
+	var charGroups:Map<String, FlxGroup> = new Map();
+	var fallbackBox:Map<String, FlxSprite> = new Map();
+	var fallbackLabel:Map<String, FlxText> = new Map();
+	var stageObjs:Array<FlxSprite> = [];
+	var realChars:Array<FlxSprite> = [];
 
 	var keys:Array<CamKey> = [];
 	var sel:Int = -1;
@@ -170,6 +186,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		DiscordClient.changePresence('Camera Editor', null);
 		#end
 
+		initPsychCamera();
+
 		tlW = FlxG.width - 40;
 
 		var bg:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, 0xFF1A1A26);
@@ -220,8 +238,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function buildWorld()
 	{
-		var bg:FlxSprite = new FlxSprite().makeGraphic(1200, 700, 0xFF1B2236, true);
-		var bm = bg.pixels;
+		worldGrid = new FlxSprite().makeGraphic(1200, 700, 0xFF1B2236, true);
+		var bm = worldGrid.pixels;
 		var gx:Int = 0;
 		while (gx < 1200)
 		{
@@ -238,17 +256,22 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		}
 		rc.setTo(0, 430, 1200, 270);
 		bm.fillRect(rc, 0xFF2E2A40);
-		bg.dirty = true;
-		bg.scale.set(2, 2);
-		bg.updateHitbox();
-		bg.setPosition(-560, -340);
-		bg.antialiasing = false;
-		bg.cameras = [viewCam];
-		add(bg);
+		worldGrid.dirty = true;
+		worldGrid.scale.set(2, 2);
+		worldGrid.updateHitbox();
+		worldGrid.setPosition(-560, -340);
+		worldGrid.antialiasing = false;
+		worldGrid.cameras = [viewCam];
+		add(worldGrid);
 
-		makeChar('BF', BF_POS, 0xFF00C8FF);
-		makeChar('DAD', DAD_POS, 0xFFFF4060);
-		makeChar('GF', GF_POS, 0xFFFFD800);
+		worldLayer = new FlxGroup();
+		add(worldLayer);
+
+		makeChar('GF', gfPos, 0xFFFFD800);
+		makeChar('DAD', dadPos, 0xFFFF4060);
+		makeChar('BF', bfPos, 0xFF00C8FF);
+		for (n in ['GF', 'DAD', 'BF'])
+			worldLayer.add(charGroups.get(n));
 	}
 
 	function makeChar(name:String, pos:Array<Float>, color:Int)
@@ -258,12 +281,388 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		var box:FlxSprite = new FlxSprite(pos[0] - w / 2, pos[1] - h / 2).makeGraphic(w, h, color, true);
 		box.alpha = 0.85;
 		box.cameras = [viewCam];
-		add(box);
 
 		var label:FlxText = new FlxText(pos[0] - 60, pos[1] - 12, 120, name, 24);
 		label.setFormat(Paths.font('vcr.ttf'), 24, FlxColor.BLACK, CENTER);
 		label.cameras = [viewCam];
-		add(label);
+
+		var grp:FlxGroup = new FlxGroup();
+		grp.add(box);
+		grp.add(label);
+		charGroups.set(name, grp);
+		fallbackBox.set(name, box);
+		fallbackLabel.set(name, label);
+	}
+
+	function placeFallback(name:String, pos:Array<Float>)
+	{
+		var box:FlxSprite = fallbackBox.get(name);
+		var label:FlxText = fallbackLabel.get(name);
+		box.setPosition(pos[0] - box.width / 2, pos[1] - box.height / 2);
+		label.setPosition(pos[0] - 60, pos[1] - 12);
+	}
+
+	function setBasePos(name:String, mid:Array<Float>)
+	{
+		switch (name)
+		{
+			case 'BF': bfPos = mid;
+			case 'DAD': dadPos = mid;
+			default: gfPos = mid;
+		}
+	}
+
+	function clearStage()
+	{
+		worldLayer.clear();
+		for (o in stageObjs)
+			o.destroy();
+		stageObjs = [];
+		for (c in realChars)
+		{
+			for (g in charGroups)
+				g.remove(c, true);
+			c.destroy();
+		}
+		realChars = [];
+
+		bfPos = [880, 400];
+		dadPos = [360, 400];
+		gfPos = [620, 330];
+		for (n in ['GF', 'DAD', 'BF'])
+		{
+			fallbackBox.get(n).visible = true;
+			fallbackLabel.get(n).visible = true;
+			charGroups.get(n).visible = true;
+		}
+		placeFallback('GF', gfPos);
+		placeFallback('DAD', dadPos);
+		placeFallback('BF', bfPos);
+
+		stageZoom = 1;
+		defView = {x: 640, y: 360, zoom: 1, angle: 0};
+		worldGrid.visible = true;
+		for (n in ['GF', 'DAD', 'BF'])
+			worldLayer.add(charGroups.get(n));
+	}
+
+	function findModRoot(path:String):String
+	{
+		#if sys
+		if (path == null) return null;
+		var dir:String = Path.directory(path.split('\\').join('/'));
+		for (i in 0...8)
+		{
+			if (dir == '') break;
+			if (FileSystem.exists(dir + '/stages') && FileSystem.isDirectory(dir + '/stages')) return dir;
+			var up:String = Path.directory(dir);
+			if (up == dir) break;
+			dir = up;
+		}
+		#end
+		return null;
+	}
+
+	function makeStageSprite(root:String, image:String, x:Float, y:Float):FlxSprite
+	{
+		#if sys
+		var png:String = root + '/images/' + image + '.png';
+		if (!FileSystem.exists(png)) return null;
+		try
+		{
+			var gr:FlxGraphic = FlxGraphic.fromBitmapData(openfl.display.BitmapData.fromFile(png));
+			var spr:FlxSprite = new FlxSprite(x, y);
+			var xml:String = root + '/images/' + image + '.xml';
+			if (FileSystem.exists(xml)) spr.frames = FlxAtlasFrames.fromSparrow(gr, File.getContent(xml));
+			else spr.loadGraphic(gr);
+			spr.cameras = [viewCam];
+			return spr;
+		}
+		catch (e:Dynamic) {}
+		#end
+		return null;
+	}
+
+	function readPair(d:Dynamic, field:String, def:Array<Float>):Array<Float>
+	{
+		if (d == null) return def;
+		var v:Array<Dynamic> = Reflect.field(d, field);
+		if (v == null || v.length < 2) return def;
+		return [nz(v[0], def[0]), nz(v[1], def[1])];
+	}
+
+	function loadCharSprite(root:String, name:String, base:Array<Float>, isPlayer:Bool):FlxSprite
+	{
+		#if sys
+		if (name == null || name == '-') return null;
+		var jp:String = root + '/characters/' + name + '.json';
+		if (!FileSystem.exists(jp)) return null;
+		try
+		{
+			var j:Dynamic = Json.parse(File.getContent(jp));
+			var spr:FlxSprite = makeStageSprite(root, Std.string(j.image), 0, 0);
+			if (spr == null) return null;
+
+			var sc:Float = nz(j.scale, 1);
+			spr.scale.set(sc, sc);
+			spr.updateHitbox();
+
+			var anims:Array<Dynamic> = j.animations == null ? [] : j.animations;
+			var first:Dynamic = null;
+			for (a in anims)
+				if (a.anim == 'idle' || a.anim == 'danceLeft')
+				{
+					first = a;
+					break;
+				}
+			if (first == null && anims.length > 0) first = anims[0];
+			if (first != null)
+			{
+				spr.animation.addByPrefix('pose', Std.string(first.name), 24, false);
+				spr.animation.play('pose', true);
+				spr.animation.pause();
+				var off:Array<Dynamic> = first.offsets;
+				if (off != null && off.length >= 2) spr.offset.set(nz(off[0], 0), nz(off[1], 0));
+			}
+
+			var flip:Bool = j.flip_x == true;
+			spr.flipX = isPlayer ? !flip : flip;
+
+			var pa:Array<Dynamic> = j.position;
+			var ox:Float = pa != null && pa.length >= 2 ? nz(pa[0], 0) : 0;
+			var oy:Float = pa != null && pa.length >= 2 ? nz(pa[1], 0) : 0;
+			spr.setPosition(base[0] + ox, base[1] + oy);
+			return spr;
+		}
+		catch (e:Dynamic) {}
+		#end
+		return null;
+	}
+
+	function applyChar(name:String, spr:FlxSprite, base:Array<Float>)
+	{
+		var box:FlxSprite = fallbackBox.get(name);
+		var label:FlxText = fallbackLabel.get(name);
+		if (spr != null)
+		{
+			box.visible = false;
+			label.visible = false;
+			charGroups.get(name).add(spr);
+			realChars.push(spr);
+			var m = spr.getMidpoint();
+			setBasePos(name, [m.x, m.y]);
+			m.put();
+		}
+		else
+		{
+			box.setPosition(base[0], base[1]);
+			label.setPosition(base[0] + box.width / 2 - 60, base[1] + box.height / 2 - 12);
+			setBasePos(name, [base[0] + box.width / 2, base[1] + box.height / 2]);
+		}
+	}
+
+	function jsonObjectSprite(root:String, o:Dynamic):FlxSprite
+	{
+		if (o.image == null) return null;
+		var s:FlxSprite = makeStageSprite(root, Std.string(o.image), nz(o.x, 0), nz(o.y, 0));
+		if (s == null) return null;
+
+		var sc:Array<Dynamic> = o.scale;
+		if (sc != null && sc.length >= 2)
+		{
+			s.scale.set(nz(sc[0], 1), nz(sc[1], 1));
+			s.updateHitbox();
+		}
+		s.flipX = o.flipX == true;
+		s.flipY = o.flipY == true;
+		s.angle = nz(o.angle, 0);
+		s.alpha = nz(o.alpha, 1);
+		s.antialiasing = o.antialiasing != false;
+		var scr:Array<Dynamic> = o.scroll;
+		if (scr != null && scr.length >= 2) s.scrollFactor.set(nz(scr[0], 1), nz(scr[1], 1));
+		if (o.color != null)
+		{
+			var c:Null<Int> = Std.parseInt('0x' + Std.string(o.color));
+			if (c != null) s.color = 0xFF000000 | c;
+		}
+		stageObjs.push(s);
+		return s;
+	}
+
+	function eachMatch(re:EReg, text:String, fn:EReg->Void)
+	{
+		var pos:Int = 0;
+		while (re.matchSub(text, pos))
+		{
+			var mp = re.matchedPos();
+			pos = mp.pos + mp.len;
+			fn(re);
+		}
+	}
+
+	function parseStageLua(root:String, lua:String, back:Array<FlxBasic>, front:Array<FlxBasic>):Int
+	{
+		var cut:Int = lua.length;
+		var from:Int = Std.int(Math.max(0, lua.indexOf('function onCreate')));
+		for (m in [
+			'function onStepHit', 'function onBeatHit', 'function onSectionHit', 'function onUpdate', 'function onEvent', 'function onTimerCompleted',
+			'function onTweenCompleted'
+		])
+		{
+			var i:Int = lua.indexOf(m, from);
+			if (i >= 0 && i < cut) cut = i;
+		}
+		var text:String = lua.substr(0, cut);
+
+		var sprites:Map<String, FlxSprite> = new Map();
+		var order:Array<String> = [];
+
+		eachMatch(new EReg("\\(\\s*['\"]([^'\"]+)['\"]\\s*,\\s*['\"]([^'\"]+)['\"]\\s*,\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)", ''), text, function(r:EReg)
+		{
+			var tag:String = r.matched(1);
+			if (sprites.exists(tag)) return;
+			var spr:FlxSprite = makeStageSprite(root, r.matched(2), nz(r.matched(3), 0), nz(r.matched(4), 0));
+			if (spr == null) return;
+			sprites.set(tag, spr);
+			order.push(tag);
+		});
+
+		eachMatch(new EReg("setScrollFactor\\(\\s*['\"]([^'\"]+)['\"]\\s*,\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)", ''), text, function(r:EReg)
+		{
+			var s:FlxSprite = sprites.get(r.matched(1));
+			if (s != null) s.scrollFactor.set(nz(r.matched(2), 1), nz(r.matched(3), 1));
+		});
+
+		eachMatch(new EReg("scaleObject\\(\\s*['\"]([^'\"]+)['\"]\\s*,\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)", ''), text, function(r:EReg)
+		{
+			var s:FlxSprite = sprites.get(r.matched(1));
+			if (s == null) return;
+			s.scale.set(nz(r.matched(2), 1), nz(r.matched(3), 1));
+			s.updateHitbox();
+		});
+
+		var alphaFn:EReg->Void = function(r:EReg)
+		{
+			var s:FlxSprite = sprites.get(r.matched(1));
+			if (s != null) s.alpha = nz(r.matched(2), 1);
+		};
+		eachMatch(new EReg("['\"](\\w+)\\.alpha['\"]\\s*,\\s*(-?[0-9.]+)", ''), text, alphaFn);
+		eachMatch(new EReg("[Aa]lpha\\w*\\(\\s*['\"](\\w+)['\"]\\s*,\\s*(-?[0-9.]+)\\s*\\)", ''), text, alphaFn);
+
+		eachMatch(new EReg("['\"](\\w+)\\.flipX['\"]\\s*,\\s*true", ''), text, function(r:EReg)
+		{
+			var s:FlxSprite = sprites.get(r.matched(1));
+			if (s != null) s.flipX = true;
+		});
+
+		var frontTags:Map<String, Bool> = new Map();
+		eachMatch(new EReg("addLuaSprite\\(\\s*['\"]([^'\"]+)['\"]\\s*,\\s*true", ''), text, function(r:EReg) frontTags.set(r.matched(1), true));
+
+		for (tag in order)
+		{
+			var s:FlxSprite = sprites.get(tag);
+			stageObjs.push(s);
+			if (frontTags.exists(tag)) front.push(s);
+			else back.push(s);
+		}
+		return order.length;
+	}
+
+	function loadStage(root:String, stageId:String, p1:String, p2:String, gf:String):String
+	{
+		clearStage();
+		#if sys
+		if (root == null) return 'Stage files: mod folder not found';
+
+		var data:Dynamic = null;
+		var jp:String = root + '/stages/' + stageId + '.json';
+		if (FileSystem.exists(jp))
+		{
+			try
+			{
+				data = Json.parse(File.getContent(jp));
+			}
+			catch (e:Dynamic) {}
+		}
+		var lp:String = root + '/stages/' + stageId + '.lua';
+		var luaText:String = FileSystem.exists(lp) ? File.getContent(lp) : null;
+		if (data == null && luaText == null) return 'Stage files: "' + stageId + '" not found';
+
+		var bfBase:Array<Float> = readPair(data, 'boyfriend', [770, 100]);
+		var dadBase:Array<Float> = readPair(data, 'opponent', [100, 100]);
+		var gfBase:Array<Float> = readPair(data, 'girlfriend', [400, 130]);
+		stageZoom = data != null && data.defaultZoom != null ? nz(data.defaultZoom, 0.9) : 0.9;
+
+		applyChar('GF', loadCharSprite(root, gf, gfBase, false), gfBase);
+		applyChar('DAD', loadCharSprite(root, p2, dadBase, false), dadBase);
+		applyChar('BF', loadCharSprite(root, p1, bfBase, true), bfBase);
+		if (data != null && data.hide_girlfriend == true) charGroups.get('GF').visible = false;
+
+		var back:Array<FlxBasic> = [];
+		var front:Array<FlxBasic> = [];
+		var count:Int = 0;
+		if (luaText != null) count += parseStageLua(root, luaText, back, front);
+
+		var mid:Array<FlxBasic> = [];
+		var placed:Map<String, Bool> = new Map();
+		var objs:Array<Dynamic> = data != null && data.objects != null ? data.objects : null;
+		if (objs != null)
+			for (o in objs)
+			{
+				var t:String = Std.string(o.type);
+				if (t == 'gf' || t == 'dad' || t == 'boyfriend')
+				{
+					var n:String = t == 'gf' ? 'GF' : (t == 'dad' ? 'DAD' : 'BF');
+					mid.push(charGroups.get(n));
+					placed.set(n, true);
+				}
+				else if (t == 'sprite' || t == 'animatedSprite')
+				{
+					var s:FlxSprite = jsonObjectSprite(root, o);
+					if (s != null)
+					{
+						mid.push(s);
+						count++;
+					}
+				}
+			}
+		for (n in ['GF', 'DAD', 'BF'])
+			if (!placed.exists(n)) mid.push(charGroups.get(n));
+
+		worldLayer.clear();
+		for (o in back.concat(mid).concat(front))
+			worldLayer.add(o);
+		worldGrid.visible = count == 0;
+
+		defView = {x: (bfPos[0] + dadPos[0]) / 2, y: (bfPos[1] + dadPos[1]) / 2, zoom: stageZoom, angle: 0};
+		return 'Stage "' + stageId + '": ' + count + ' objects, zoom ' + stageZoom + (realChars.length < 3 ? '\nCharacters shown as boxes: ' + (3 - realChars.length) : '');
+		#end
+		return 'Stage files: not supported on this platform';
+	}
+
+	function loadAudioFromDisk(root:String, chartPath:String)
+	{
+		#if sys
+		if (root == null || chartPath == null) return;
+		var folder:String = Path.withoutDirectory(Path.directory(chartPath.split('\\').join('/')));
+		var base:String = root + '/songs/' + folder + '/';
+		try
+		{
+			if (inst == null && FileSystem.exists(base + 'Inst.ogg'))
+			{
+				inst = FlxG.sound.load(openfl.media.Sound.fromFile(base + 'Inst.ogg'));
+				inst.looped = false;
+				if (inst.length > 0) songLen = Math.max(songLen, inst.length / 1000);
+			}
+		}
+		catch (e:Dynamic) {}
+		try
+		{
+			for (n in ['Voices.ogg', 'Voices-Player.ogg'])
+				if (voices == null && FileSystem.exists(base + n)) voices = FlxG.sound.load(openfl.media.Sound.fromFile(base + n));
+		}
+		catch (e:Dynamic) {}
+		#end
 	}
 
 	function buildOverlayHud()
@@ -467,9 +866,9 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	{
 		return switch (f)
 		{
-			case 'bf': BF_POS;
-			case 'dad': DAD_POS;
-			case 'gf': GF_POS;
+			case 'bf': bfPos;
+			case 'dad': dadPos;
+			case 'gf': gfPos;
 			default: [0.0, 0.0];
 		}
 	}
@@ -536,7 +935,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function evalAt(t:Float):CamValue
 	{
-		if (keys.length == 0) return {x: 640, y: 360, zoom: 1, angle: 0};
+		if (keys.length == 0) return {x: defView.x, y: defView.y, zoom: defView.zoom, angle: 0};
 		if (t <= keys[0].t) return rk(keys[0]);
 		var last:CamKey = keys[keys.length - 1];
 		if (t >= last.t) return rk(last);
@@ -1074,11 +1473,15 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 		loadAudio(nm);
 
+		var root:String = findModRoot(path);
+		if (inst == null || voices == null) loadAudioFromDisk(root, path);
+		var stageInfo:String = loadStage(root, s.stage == null ? '' : Std.string(s.stage), p1Name, p2Name, gfName);
+
 		curTime = 0;
 		tlOff = 0;
 		tlPps = 80;
 		chartInfo.text = 'Song:  ' + chartName + '\nBPM:   ' + bpm + '\nStage: ' + stageName + '\nBF:    ' + p1Name + '\nDad:   ' + p2Name + '\nGF:    '
-			+ gfName + '\nSections: ' + sections.length + '\nLength: ' + fmt(songLen) + (inst == null ? '\n\n(no audio found)' : '');
+			+ gfName + '\nSections: ' + sections.length + '\nLength: ' + fmt(songLen) + '\n' + stageInfo + (inst == null ? '\n\n(no audio found)' : '');
 		setStatus('Chart loaded: ' + chartName + (inst == null ? '  (audio not found)' : ''));
 		tlDirty = true;
 	}

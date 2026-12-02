@@ -1,98 +1,1645 @@
 package states.editors.sonic;
 
-class CameraEditorState extends SonicEditorBase
+import flash.net.FileFilter;
+import flixel.FlxCamera;
+import flixel.group.FlxGroup;
+import flixel.sound.FlxSound;
+import flixel.tweens.FlxEase;
+import haxe.Json;
+import haxe.Timer;
+import haxe.io.Path;
+import openfl.geom.Rectangle;
+import states.editors.content.FileDialogHandler;
+import states.editors.content.Prompt;
+
+typedef CamKey =
 {
-	var frame:FlxSprite;
-	var view:FlxSprite;
-	var marks:Array<FlxSprite> = [];
-	var legend:FlxText;
+	var t:Float;
+	var x:Float;
+	var y:Float;
+	var zoom:Float;
+	var angle:Float;
+	var ease:String;
+	var focus:String;
+}
 
-	override function setup()
+typedef CamSection =
+{
+	var start:Float;
+	var end:Float;
+	var mustHit:Bool;
+	var gf:Bool;
+}
+
+typedef CamMenuItem =
+{
+	var label:String;
+	var cb:Void->Void;
+}
+
+typedef CamValue =
+{
+	var x:Float;
+	var y:Float;
+	var zoom:Float;
+	var angle:Float;
+}
+
+class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.PsychUIEvent
+{
+	static inline var PX:Int = 20;
+	static inline var PY:Int = 34;
+	static inline var PW:Int = 640;
+	static inline var PH:Int = 360;
+
+	static inline var TLX:Int = 20;
+	static inline var TLY:Int = 404;
+	static inline var RULER_H:Int = 22;
+	static inline var SEC_Y:Int = 22;
+	static inline var SEC_H:Int = 20;
+	static inline var KEY_Y:Int = 44;
+	static inline var KEY_H:Int = 34;
+	static inline var CURVE_Y:Int = 80;
+	static inline var CURVE_H:Int = 38;
+	static inline var TL_H:Int = 232;
+
+	static inline var MENU_W:Int = 80;
+	static inline var DROP_W:Int = 270;
+
+	static final EASES:Array<String> = [
+		'linear', 'quadIn', 'quadOut', 'quadInOut', 'cubeIn', 'cubeOut', 'cubeInOut', 'sineIn', 'sineOut', 'sineInOut', 'expoOut', 'backOut', 'elasticOut',
+		'bounceOut', 'CUT'
+	];
+	static final FOCUS:Array<String> = ['free', 'bf', 'dad', 'gf'];
+	static final LANES:Array<String> = ['Cam X', 'Cam Y', 'Zoom', 'Angle'];
+
+	static final BF_POS:Array<Float> = [880, 400];
+	static final DAD_POS:Array<Float> = [360, 400];
+	static final GF_POS:Array<Float> = [620, 330];
+
+	var keys:Array<CamKey> = [];
+	var sel:Int = -1;
+	var unsaved:Bool = false;
+	var askEnabled:Bool = true;
+	var undoStack:Array<String> = [];
+	var redoStack:Array<String> = [];
+
+	var chartName:String = '';
+	var stageName:String = '-';
+	var p1Name:String = '-';
+	var p2Name:String = '-';
+	var gfName:String = '-';
+	var bpm:Float = 100;
+	var sections:Array<CamSection> = [];
+	var beats:Array<Float> = [];
+	var songLen:Float = 120;
+
+	var inst:FlxSound;
+	var voices:FlxSound;
+	var playing:Bool = false;
+	var curTime:Float = 0;
+	var speed:Float = 1;
+
+	var viewCam:FlxCamera;
+	var overlayCam:FlxCamera;
+	var hud:FlxText;
+	var safeFrame:FlxSprite;
+	var statusText:FlxText;
+	var timeText:FlxText;
+
+	var tl:FlxSprite;
+	var tlBmp:openfl.display.BitmapData;
+	var head:FlxSprite;
+	var rc:Rectangle = new Rectangle();
+	var rulerLabels:Array<FlxText> = [];
+	var laneLabels:Array<FlxText> = [];
+	var tlW:Int = 1240;
+	var tlOff:Float = 0;
+	var tlPps:Float = 80;
+	var tlDirty:Bool = true;
+
+	var showBeats:Bool = true;
+	var showSections:Bool = true;
+	var showSafe:Bool = true;
+	var followHead:Bool = true;
+
+	var fileDialog:FileDialogHandler;
+	var uiBox:PsychUIBox;
+	var stTime:PsychUINumericStepper;
+	var stX:PsychUINumericStepper;
+	var stY:PsychUINumericStepper;
+	var stZoom:PsychUINumericStepper;
+	var stAngle:PsychUINumericStepper;
+	var ddEase:PsychUIDropDownMenu;
+	var ddFocus:PsychUIDropDownMenu;
+	var chartInfo:FlxText;
+	var loading:Bool = false;
+
+	var menuNames:Array<String> = ['File', 'Edit', 'View', 'Playback', 'Help'];
+	var menuX:Array<Float> = [];
+	var openMenu:Int = -1;
+	var dropItems:Array<CamMenuItem> = [];
+	var dropGroup:FlxGroup;
+	var dropHL:FlxSprite;
+	var menuHL:FlxSprite;
+
+	var popup:FlxGroup;
+	var modal:Bool = false;
+
+	var dragKey:Int = -1;
+	var dragGrab:Float = 0;
+	var dragMoved:Bool = false;
+	var scrubbing:Bool = false;
+	var panning:Bool = false;
+	var panMoved:Bool = false;
+	var lastClick:Float = 0;
+	var pending:Bool = false;
+	var pendingReason:String = '';
+	var commitTimer:Float = 0;
+	var editSnapped:Bool = false;
+
+	override function create()
 	{
-		editorName = 'Camera Editor';
-		fileName = 'camera.json';
-		showSummary = false;
-		fields = [
-			fFloat('zoom', 'Default Zoom', 1, 0.1, 5, 0.05),
-			fFloat('hudZoom', 'HUD Zoom', 1, 0.1, 5, 0.05),
-			fFloat('speed', 'Camera Speed', 1, 0.1, 10, 0.1),
-			fFloat('bumpZoom', 'Bump Zoom', 0.015, 0, 1, 0.005),
-			fInt('bumpEvery', 'Bump Every Beats', 4, 1, 16),
-			fFloat('shakeIntensity', 'Shake Intensity', 0.003, 0, 1, 0.001),
-			fFloat('shakeDuration', 'Shake Duration', 0.2, 0, 10, 0.05),
-			fInt('bfX', 'BF Cam X', 0, -2000, 2000),
-			fInt('bfY', 'BF Cam Y', 0, -2000, 2000),
-			fInt('dadX', 'Dad Cam X', 0, -2000, 2000),
-			fInt('dadY', 'Dad Cam Y', 0, -2000, 2000),
-			fInt('gfX', 'GF Cam X', 0, -2000, 2000),
-			fInt('gfY', 'GF Cam Y', 0, -2000, 2000)
-		];
-		extraButtons.push({label: 'Export Lua', cb: exportLua});
+		#if DISCORD_ALLOWED
+		DiscordClient.changePresence('Camera Editor', null);
+		#end
+
+		tlW = FlxG.width - 40;
+
+		var bg:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, 0xFF1A1A26);
+		bg.scrollFactor.set();
+		add(bg);
+
+		var border:FlxSprite = new FlxSprite(PX - 4, PY - 4).makeGraphic(PW + 8, PH + 8, 0xFF000000);
+		add(border);
+
+		viewCam = new FlxCamera(PX, PY, PW, PH);
+		viewCam.bgColor = 0xFF000000;
+		FlxG.cameras.add(viewCam, false);
+
+		overlayCam = new FlxCamera(0, 0, FlxG.width, FlxG.height);
+		overlayCam.bgColor = 0x00000000;
+		FlxG.cameras.add(overlayCam, false);
+
+		buildWorld();
+		buildOverlayHud();
+		buildTimeline();
+		buildTransport();
+		buildInspector();
+
+		fileDialog = new FileDialogHandler();
+		add(fileDialog);
+
+		statusText = new FlxText(20, FlxG.height - 24, FlxG.width - 40, '', 14);
+		statusText.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT);
+		add(statusText);
+		setStatus('Open a Psych chart: File > Open Chart  |  SPACE play  |  K add keyframe  |  drag the video to move the camera');
+
+		buildMenuBar();
+
+		popup = new FlxGroup();
+		add(popup);
+
+		FlxG.mouse.visible = true;
+		if (FlxG.sound.music != null) FlxG.sound.music.stop();
+
+		refreshAll();
+		super.create();
 	}
 
-	override function createPreview()
+	function ov<T:FlxBasic>(o:T):T
 	{
-		frame = new FlxSprite(previewX + 20, previewY + 20).makeGraphic(640, 360, 0xFF000000);
-		add(frame);
-		view = new FlxSprite().makeGraphic(640, 360, FlxColor.WHITE);
-		view.alpha = 0.25;
-		add(view);
-		var colors:Array<Int> = [0xFF00C8FF, 0xFFFF4060, 0xFFFFD800];
-		for (c in colors)
+		o.cameras = [overlayCam];
+		add(o);
+		return o;
+	}
+
+	function buildWorld()
+	{
+		var bg:FlxSprite = new FlxSprite().makeGraphic(1200, 700, 0xFF1B2236, true);
+		var bm = bg.pixels;
+		var gx:Int = 0;
+		while (gx < 1200)
 		{
-			var m:FlxSprite = new FlxSprite().makeGraphic(12, 12, c);
-			marks.push(m);
-			add(m);
+			rc.setTo(gx, 0, 1, 700);
+			bm.fillRect(rc, 0xFF242E4A);
+			gx += 80;
 		}
-		legend = new FlxText(previewX + 20, previewY + 392, previewW - 40, 'Blue: BF   Red: Dad   Yellow: GF   White box: visible area at the default zoom', 14);
-		legend.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT);
-		add(legend);
+		var gy:Int = 0;
+		while (gy < 700)
+		{
+			rc.setTo(0, gy, 1200, 1);
+			bm.fillRect(rc, 0xFF242E4A);
+			gy += 80;
+		}
+		rc.setTo(0, 430, 1200, 270);
+		bm.fillRect(rc, 0xFF2E2A40);
+		bg.dirty = true;
+		bg.scale.set(2, 2);
+		bg.updateHitbox();
+		bg.setPosition(-560, -340);
+		bg.antialiasing = false;
+		bg.cameras = [viewCam];
+		add(bg);
+
+		makeChar('BF', BF_POS, 0xFF00C8FF);
+		makeChar('DAD', DAD_POS, 0xFFFF4060);
+		makeChar('GF', GF_POS, 0xFFFFD800);
 	}
 
-	override function refreshPreview()
+	function makeChar(name:String, pos:Array<Float>, color:Int)
 	{
-		super.refreshPreview();
-		if (frame == null) return;
-		var z:Float = Math.max(0.1, num('zoom'));
-		view.scale.set(1 / z, 1 / z);
-		view.updateHitbox();
-		view.setPosition(frame.x + 320 - view.width / 2, frame.y + 180 - view.height / 2);
-		var keys:Array<Array<String>> = [['bfX', 'bfY'], ['dadX', 'dadY'], ['gfX', 'gfY']];
+		var w:Int = name == 'GF' ? 110 : 130;
+		var h:Int = name == 'GF' ? 190 : 220;
+		var box:FlxSprite = new FlxSprite(pos[0] - w / 2, pos[1] - h / 2).makeGraphic(w, h, color, true);
+		box.alpha = 0.85;
+		box.cameras = [viewCam];
+		add(box);
+
+		var label:FlxText = new FlxText(pos[0] - 60, pos[1] - 12, 120, name, 24);
+		label.setFormat(Paths.font('vcr.ttf'), 24, FlxColor.BLACK, CENTER);
+		label.cameras = [viewCam];
+		add(label);
+	}
+
+	function buildOverlayHud()
+	{
+		safeFrame = new FlxSprite(PX, PY).makeGraphic(PW, PH, 0x00000000, true);
+		var bm = safeFrame.pixels;
+		rc.setTo(PW / 2 - 8, PH / 2, 17, 1);
+		bm.fillRect(rc, 0x99FFFFFF);
+		rc.setTo(PW / 2, PH / 2 - 8, 1, 17);
+		bm.fillRect(rc, 0x99FFFFFF);
+		var m:Int = 24;
+		rc.setTo(m, m, PW - m * 2, 1);
+		bm.fillRect(rc, 0x55FFFFFF);
+		rc.setTo(m, PH - m, PW - m * 2, 1);
+		bm.fillRect(rc, 0x55FFFFFF);
+		rc.setTo(m, m, 1, PH - m * 2);
+		bm.fillRect(rc, 0x55FFFFFF);
+		rc.setTo(PW - m, m, 1, PH - m * 2);
+		bm.fillRect(rc, 0x55FFFFFF);
+		safeFrame.dirty = true;
+		ov(safeFrame);
+
+		hud = new FlxText(PX + 8, PY + 6, PW - 16, '', 14);
+		hud.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT, OUTLINE, FlxColor.BLACK);
+		ov(hud);
+	}
+
+	function buildTimeline()
+	{
+		tl = new FlxSprite(TLX, TLY).makeGraphic(tlW, TL_H, 0xFF12121A, true);
+		tlBmp = tl.pixels;
+		add(tl);
+
+		for (i in 0...60)
+		{
+			var l:FlxText = new FlxText(0, TLY + 4, 80, '', 12);
+			l.setFormat(Paths.font('vcr.ttf'), 12, 0xFFB0B0C8, LEFT);
+			l.visible = false;
+			rulerLabels.push(l);
+			add(l);
+		}
+
+		var names:Array<String> = ['Sections', 'Keyframes'];
+		var ys:Array<Int> = [SEC_Y + 4, KEY_Y + 10];
+		for (i in 0...2)
+			addLaneLabel(names[i], TLY + ys[i]);
+		for (i in 0...LANES.length)
+			addLaneLabel(LANES[i], TLY + CURVE_Y + i * CURVE_H + 2);
+
+		head = new FlxSprite(TLX, TLY).makeGraphic(2, TL_H, 0xFFFF3030);
+		add(head);
+	}
+
+	function addLaneLabel(text:String, y:Float)
+	{
+		var t:FlxText = new FlxText(TLX + 4, y, 120, text, 11);
+		t.setFormat(Paths.font('vcr.ttf'), 11, 0xFF8080A0, LEFT);
+		laneLabels.push(t);
+		add(t);
+	}
+
+	inline function tx(t:Float):Float
+		return (t - tlOff) * tlPps;
+
+	inline function timeAt(px:Float):Float
+		return tlOff + px / tlPps;
+
+	function fill(x:Float, y:Float, w:Float, h:Float, c:Int)
+	{
+		var x0:Float = Math.max(0, x);
+		var x1:Float = Math.min(tlW, x + w);
+		if (x1 <= x0) return;
+		rc.setTo(x0, y, x1 - x0, h);
+		tlBmp.fillRect(rc, c);
+	}
+
+	function redrawTimeline()
+	{
+		tlDirty = false;
+		fill(0, 0, tlW, TL_H, 0xFF12121A);
+		fill(0, 0, tlW, RULER_H, 0xFF1C1C2A);
+
+		if (showSections)
+			for (s in sections)
+				fill(tx(s.start), SEC_Y + 2, (s.end - s.start) * tlPps - 1, SEC_H - 4, s.gf ? 0xFF8A7A10 : (s.mustHit ? 0xFF1F5FA8 : 0xFFA82A3F));
+
+		fill(0, KEY_Y, tlW, KEY_H, 0xFF181824);
+		for (i in 0...LANES.length)
+			fill(0, CURVE_Y + i * CURVE_H, tlW, CURVE_H - 1, i % 2 == 0 ? 0xFF161621 : 0xFF1A1A27);
+
+		if (showBeats)
+		{
+			var idx:Int = 0;
+			for (b in beats)
+			{
+				var x:Float = tx(b);
+				if (x >= 0 && x < tlW && tlPps > 25) fill(x, RULER_H, 1, TL_H - RULER_H, idx % 4 == 0 ? 0xFF2C2C44 : 0xFF202030);
+				idx++;
+			}
+		}
+
+		var steps:Array<Float> = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60];
+		var step:Float = 60;
+		for (s in steps)
+			if (s * tlPps >= 70)
+			{
+				step = s;
+				break;
+			}
+		var t0:Float = Math.ceil(tlOff / step) * step;
+		var n:Int = 0;
+		var t:Float = t0;
+		while (tx(t) < tlW && n < rulerLabels.length)
+		{
+			var x:Float = tx(t);
+			fill(x, 0, 1, TL_H, 0xFF2A2A3C);
+			var lb:FlxText = rulerLabels[n];
+			lb.text = fmt(t);
+			lb.x = TLX + x + 3;
+			lb.visible = true;
+			n++;
+			t += step;
+		}
+		for (i in n...rulerLabels.length)
+			rulerLabels[i].visible = false;
+
+		fill(tx(songLen), 0, 2, TL_H, 0xFF666688);
+
+		var samples:Int = Std.int(tlW / 2);
+		for (lane in 0...LANES.length)
+		{
+			var vals:Array<Float> = [];
+			var mn:Float = 1e9;
+			var mx:Float = -1e9;
+			for (i in 0...samples)
+			{
+				var v:Float = pick(evalAt(timeAt(i * 2)), lane);
+				vals.push(v);
+				if (v < mn) mn = v;
+				if (v > mx) mx = v;
+			}
+			var span:Float = mx - mn;
+			if (span < 0.0001) span = 1;
+			var y0:Int = CURVE_Y + lane * CURVE_H;
+			for (i in 0...samples)
+			{
+				var yy:Float = y0 + CURVE_H - 6 - ((vals[i] - mn) / span) * (CURVE_H - 12);
+				fill(i * 2, yy, 2, 2, [0xFF00C8FF, 0xFF7CFF7C, 0xFFFFD800, 0xFFFF80FF][lane]);
+			}
+		}
+
+		for (i in 0...keys.length)
+		{
+			var k:CamKey = keys[i];
+			var x:Float = tx(k.t);
+			if (x < -10 || x > tlW + 10) continue;
+			fill(x, CURVE_Y, 1, TL_H - CURVE_Y, i == sel ? 0x88FFFF00 : 0x33FFFFFF);
+			var cy:Float = KEY_Y + KEY_H / 2;
+			if (i == sel) fill(x - 8, cy - 8, 17, 17, 0xFFFFFF00);
+			fill(x - 6, cy - 6, 13, 13, focusColor(k.focus));
+		}
+
+		tl.dirty = true;
+	}
+
+	function focusColor(f:String):Int
+	{
+		return switch (f)
+		{
+			case 'bf': 0xFF00C8FF;
+			case 'dad': 0xFFFF4060;
+			case 'gf': 0xFFFFD800;
+			default: 0xFFE8E8F0;
+		}
+	}
+
+	function pick(v:CamValue, lane:Int):Float
+	{
+		return switch (lane)
+		{
+			case 0: v.x;
+			case 1: v.y;
+			case 2: v.zoom;
+			default: v.angle;
+		}
+	}
+
+	function fmt(t:Float):String
+	{
+		var cs:Int = Std.int(Math.max(0, t) * 100);
+		var m:Int = Std.int(cs / 6000);
+		var s:Int = Std.int((cs % 6000) / 100);
+		var c:Int = cs % 100;
+		return m + ':' + (s < 10 ? '0' : '') + s + '.' + (c < 10 ? '0' : '') + c;
+	}
+
+	function r2(v:Float):Float
+		return Math.round(v * 100) / 100;
+
+	function focusBase(f:String):Array<Float>
+	{
+		return switch (f)
+		{
+			case 'bf': BF_POS;
+			case 'dad': DAD_POS;
+			case 'gf': GF_POS;
+			default: [0.0, 0.0];
+		}
+	}
+
+	function rk(k:CamKey):CamValue
+	{
+		var b:Array<Float> = focusBase(k.focus);
+		return {x: b[0] + k.x, y: b[1] + k.y, zoom: k.zoom, angle: k.angle};
+	}
+
+	function easeOf(name:String):Float->Float
+	{
+		if (name == 'linear') return function(v:Float) return v;
+		var fn:Dynamic = Reflect.getProperty(FlxEase, name);
+		if (fn == null) return function(v:Float) return v;
+		return fn;
+	}
+
+	function evalAt(t:Float):CamValue
+	{
+		if (keys.length == 0) return {x: 640, y: 360, zoom: 1, angle: 0};
+		if (t <= keys[0].t) return rk(keys[0]);
+		var last:CamKey = keys[keys.length - 1];
+		if (t >= last.t) return rk(last);
+
+		var i:Int = 0;
+		while (i < keys.length - 1 && keys[i + 1].t <= t)
+			i++;
+		var a:CamKey = keys[i];
+		var b:CamKey = keys[i + 1];
+		if (b.ease == 'CUT') return rk(a);
+
+		var span:Float = Math.max(0.0001, b.t - a.t);
+		var p:Float = easeOf(b.ease)((t - a.t) / span);
+		var ra:CamValue = rk(a);
+		var rb:CamValue = rk(b);
+		return {
+			x: ra.x + (rb.x - ra.x) * p,
+			y: ra.y + (rb.y - ra.y) * p,
+			zoom: ra.zoom + (rb.zoom - ra.zoom) * p,
+			angle: ra.angle + (rb.angle - ra.angle) * p
+		};
+	}
+
+	function applyCamera()
+	{
+		var v:CamValue = evalAt(curTime);
+		viewCam.scroll.set(v.x - PW / 2, v.y - PH / 2);
+		viewCam.zoom = Math.max(0.05, 0.5 * v.zoom);
+		viewCam.angle = v.angle;
+
+		hud.text = fmt(curTime) + (playing ? '  PLAY' : '  PAUSE') + '   x:' + Std.int(v.x) + ' y:' + Std.int(v.y) + '  zoom:' + r2(v.zoom) + '  angle:'
+			+ r2(v.angle) + (keys.length == 0 ? '\nNo keyframes yet - drag the video or press K' : '');
+		safeFrame.visible = showSafe;
+	}
+
+	function sortKeys()
+	{
+		var cur:CamKey = sel >= 0 && sel < keys.length ? keys[sel] : null;
+		keys.sort(function(a:CamKey, b:CamKey):Int return a.t < b.t ? -1 : (a.t > b.t ? 1 : 0));
+		sel = cur == null ? -1 : keys.indexOf(cur);
+	}
+
+	function findKeyNear(t:Float, tol:Float = 0.03):Int
+	{
+		for (i in 0...keys.length)
+			if (Math.abs(keys[i].t - t) <= tol) return i;
+		return -1;
+	}
+
+	function addKeyAt(t:Float, immediate:Bool = true):Int
+	{
+		var existing:Int = findKeyNear(t);
+		if (existing >= 0)
+		{
+			selectKey(existing);
+			return existing;
+		}
+		snap();
+		var v:CamValue = evalAt(t);
+		var k:CamKey = {
+			t: r2(t),
+			x: r2(v.x),
+			y: r2(v.y),
+			zoom: r2(v.zoom),
+			angle: r2(v.angle),
+			ease: 'linear',
+			focus: 'free'
+		};
+		keys.push(k);
+		sel = keys.length - 1;
+		sortKeys();
+		loadInspector();
+		changed('Keyframe added at ' + fmt(k.t), immediate);
+		return sel;
+	}
+
+	function duplicateSel()
+	{
+		if (sel < 0) return;
+		snap();
+		var src:CamKey = keys[sel];
+		var k:CamKey = Json.parse(Json.stringify(src));
+		k.t = r2(findKeyNear(curTime) >= 0 ? src.t + 0.5 : curTime);
+		keys.push(k);
+		sel = keys.length - 1;
+		sortKeys();
+		loadInspector();
+		changed('Keyframe duplicated', true);
+	}
+
+	function deleteSel()
+	{
+		if (sel < 0 || sel >= keys.length) return;
+		snap();
+		var t:Float = keys[sel].t;
+		keys.splice(sel, 1);
+		sel = -1;
+		loadInspector();
+		changed('Keyframe at ' + fmt(t) + ' deleted', true);
+	}
+
+	function selectKey(i:Int)
+	{
+		if (i != sel) commitPending();
+		sel = i;
+		editSnapped = false;
+		loadInspector();
+		tlDirty = true;
+	}
+
+	function generateFromSections()
+	{
+		if (sections.length == 0)
+		{
+			setStatus('Open a chart first');
+			return;
+		}
+		snap();
+		var last:String = '';
+		var added:Int = 0;
+		for (s in sections)
+		{
+			var f:String = s.gf ? 'gf' : (s.mustHit ? 'bf' : 'dad');
+			if (f == last) continue;
+			last = f;
+			if (findKeyNear(s.start, 0.05) >= 0) continue;
+			keys.push({
+				t: r2(s.start),
+				x: 0,
+				y: 0,
+				zoom: 1,
+				angle: 0,
+				ease: 'quadOut',
+				focus: f
+			});
+			added++;
+		}
+		sortKeys();
+		changed('Generated ' + added + ' keyframes from sections', true);
+	}
+
+	function clearKeys()
+	{
+		if (keys.length == 0) return;
+		snap();
+		keys = [];
+		sel = -1;
+		loadInspector();
+		changed('All keyframes cleared', true);
+	}
+
+	function snap()
+	{
+		undoStack.push(Json.stringify(keys));
+		if (undoStack.length > 100) undoStack.shift();
+		redoStack = [];
+	}
+
+	function undo()
+	{
+		if (undoStack.length == 0) return;
+		redoStack.push(Json.stringify(keys));
+		keys = Json.parse(undoStack.pop());
+		sel = Std.int(Math.min(sel, keys.length - 1));
+		unsaved = true;
+		loadInspector();
+		setStatus('Undo');
+	}
+
+	function redo()
+	{
+		if (redoStack.length == 0) return;
+		undoStack.push(Json.stringify(keys));
+		keys = Json.parse(redoStack.pop());
+		sel = Std.int(Math.min(sel, keys.length - 1));
+		unsaved = true;
+		loadInspector();
+		setStatus('Redo');
+	}
+
+	function changed(reason:String, immediate:Bool)
+	{
+		unsaved = true;
+		tlDirty = true;
+		pending = true;
+		pendingReason = reason;
+		commitTimer = 1.2;
+		if (immediate) commitPending();
+	}
+
+	function commitPending()
+	{
+		if (!pending || modal) return;
+		pending = false;
+		commitTimer = 0;
+		if (askEnabled) askSave(pendingReason);
+	}
+
+	function askSave(reason:String)
+	{
+		modal = true;
+		uiBox.active = false;
+
+		var w:Int = 460;
+		var h:Int = 170;
+		var x:Float = (FlxG.width - w) / 2;
+		var y:Float = (FlxG.height - h) / 2;
+
+		var dim:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, 0xAA000000);
+		var box:FlxSprite = new FlxSprite(x, y).makeGraphic(w, h, 0xFF2A2A3E);
+		var bar:FlxSprite = new FlxSprite(x, y).makeGraphic(w, 26, 0xFF3C3C5C);
+		var title:FlxText = new FlxText(x + 10, y + 5, w - 20, 'Camera Editor - Keyframe changed', 14);
+		title.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT);
+		var msg:FlxText = new FlxText(x + 16, y + 40, w - 32, reason + '\n\nDo you want to save your camera data now?', 14);
+		msg.setFormat(Paths.font('vcr.ttf'), 14, 0xFFD8D8F0, LEFT);
+
+		for (o in [dim, box, bar, title, msg])
+		{
+			o.cameras = [overlayCam];
+			popup.add(o);
+		}
+
+		var labels:Array<String> = ['Save now', 'Later', "Don't ask again"];
+		var cbs:Array<Void->Void> = [
+			function()
+			{
+				closePopup();
+				saveFile();
+			},
+			closePopup,
+			function()
+			{
+				askEnabled = false;
+				closePopup();
+				setStatus('Save prompts disabled for this session (Edit > Enable Save Prompts)');
+			}
+		];
 		for (i in 0...3)
-			marks[i].setPosition(frame.x + 320 + num(keys[i][0]) * 0.25 - 6, frame.y + 180 + num(keys[i][1]) * 0.25 - 6);
+		{
+			var b:PsychUIButton = new PsychUIButton(x + 20 + i * 140, y + h - 40, labels[i], cbs[i], i == 2 ? 120 : 80);
+			b.cameras = [overlayCam];
+			popup.add(b);
+		}
+	}
+
+	function closePopup()
+	{
+		for (m in popup.members)
+			if (m != null) m.destroy();
+		popup.clear();
+		modal = false;
+		uiBox.active = true;
+	}
+
+	function buildInspector()
+	{
+		uiBox = new PsychUIBox(PX + PW + 30, PY - 4, FlxG.width - (PX + PW + 30) - 20, 368, ['Keyframe', 'Chart']);
+		uiBox.scrollFactor.set();
+		var tab = uiBox.getTab('Keyframe').menu;
+
+		tab.add(new FlxText(10, 10, 0, 'Time (seconds)'));
+		stTime = new PsychUINumericStepper(10, 26, 0.01, 0, 0, 7200, 2);
+		tab.add(stTime);
+
+		tab.add(new FlxText(150, 10, 0, 'Camera X'));
+		stX = new PsychUINumericStepper(150, 26, 10, 0, -9999, 9999, 1);
+		tab.add(stX);
+
+		tab.add(new FlxText(290, 10, 0, 'Camera Y'));
+		stY = new PsychUINumericStepper(290, 26, 10, 0, -9999, 9999, 1);
+		tab.add(stY);
+
+		tab.add(new FlxText(10, 66, 0, 'Zoom'));
+		stZoom = new PsychUINumericStepper(10, 82, 0.05, 1, 0.1, 6, 2);
+		tab.add(stZoom);
+
+		tab.add(new FlxText(150, 66, 0, 'Angle'));
+		stAngle = new PsychUINumericStepper(150, 82, 1, 0, -360, 360, 1);
+		tab.add(stAngle);
+
+		tab.add(new FlxText(10, 122, 0, 'Ease (transition INTO this keyframe)'));
+		tab.add(new FlxText(250, 122, 0, 'Focus'));
+
+		var btnY:Float = 190;
+		tab.add(new PsychUIButton(10, btnY, 'Add @ playhead', function() addKeyAt(curTime), 120));
+		tab.add(new PsychUIButton(140, btnY, 'Duplicate', duplicateSel));
+		tab.add(new PsychUIButton(230, btnY, 'Delete', deleteSel));
+		tab.add(new PsychUIButton(320, btnY, 'Apply', function()
+		{
+			if (sel >= 0) changed('Keyframe at ' + fmt(keys[sel].t) + ' edited', true);
+		}));
+		tab.add(new PsychUIButton(10, btnY + 30, 'Use current view', useCurrentView, 120));
+		tab.add(new PsychUIButton(140, btnY + 30, 'Gen. from sections', generateFromSections, 140));
+
+		ddEase = new PsychUIDropDownMenu(10, 138, EASES, function(i:Int, l:String) {}, 220);
+		ddFocus = new PsychUIDropDownMenu(250, 138, FOCUS, function(i:Int, l:String) {}, 120);
+		tab.add(ddEase);
+		tab.add(ddFocus);
+
+		var ct = uiBox.getTab('Chart').menu;
+		chartInfo = new FlxText(10, 12, 360, '', 12);
+		ct.add(chartInfo);
+
+		add(uiBox);
+	}
+
+	function useCurrentView()
+	{
+		if (sel < 0) return;
+		snap();
+		var v:CamValue = evalAt(curTime);
+		var k:CamKey = keys[sel];
+		k.focus = 'free';
+		k.x = r2(v.x);
+		k.y = r2(v.y);
+		k.zoom = r2(v.zoom);
+		k.angle = r2(v.angle);
+		loadInspector();
+		changed('Keyframe values replaced by current view', true);
+	}
+
+	function loadInspector()
+	{
+		loading = true;
+		var k:CamKey = sel >= 0 && sel < keys.length ? keys[sel] : null;
+		if (k != null)
+		{
+			stTime.value = k.t;
+			stX.value = k.x;
+			stY.value = k.y;
+			stZoom.value = k.zoom;
+			stAngle.value = k.angle;
+			ddEase.selectedLabel = k.ease;
+			ddFocus.selectedLabel = k.focus;
+		}
+		loading = false;
+		tlDirty = true;
+	}
+
+	public function UIEvent(id:String, sender:Dynamic)
+	{
+		if (loading || sel < 0 || sel >= keys.length) return;
+		if (sender != stTime && sender != stX && sender != stY && sender != stZoom && sender != stAngle && sender != ddEase && sender != ddFocus) return;
+
+		if (!editSnapped)
+		{
+			snap();
+			editSnapped = true;
+		}
+
+		var k:CamKey = keys[sel];
+		k.t = stTime.value;
+		k.x = stX.value;
+		k.y = stY.value;
+		k.zoom = Math.max(0.1, stZoom.value);
+		k.angle = stAngle.value;
+		if (ddEase.selectedLabel != null) k.ease = ddEase.selectedLabel;
+		if (ddFocus.selectedLabel != null) k.focus = ddFocus.selectedLabel;
+		sortKeys();
+		changed('Keyframe at ' + fmt(k.t) + ' edited', false);
+	}
+
+	function buildTransport()
+	{
+		var y:Float = TLY + TL_H + 8;
+		add(new PsychUIButton(TLX, y, 'Play/Pause', togglePlay, 100));
+		add(new PsychUIButton(TLX + 110, y, 'Stop', stop));
+		add(new PsychUIButton(TLX + 200, y, '0.5x', function() setSpeed(0.5), 50));
+		add(new PsychUIButton(TLX + 260, y, '1x', function() setSpeed(1), 50));
+		add(new PsychUIButton(TLX + 320, y, '1.5x', function() setSpeed(1.5), 50));
+		add(new PsychUIButton(TLX + 400, y, 'Zoom -', function() zoomTimeline(0.8), 70));
+		add(new PsychUIButton(TLX + 480, y, 'Zoom +', function() zoomTimeline(1.25), 70));
+
+		timeText = new FlxText(TLX + 570, y + 3, 300, '', 16);
+		timeText.setFormat(Paths.font('vcr.ttf'), 16, FlxColor.WHITE, LEFT);
+		add(timeText);
+	}
+
+	function setSpeed(s:Float)
+	{
+		speed = s;
+		if (inst != null) inst.pitch = s;
+		if (voices != null) voices.pitch = s;
+		setStatus('Playback speed ' + s + 'x');
+	}
+
+	function togglePlay()
+	{
+		if (playing) pausePlayback();
+		else play();
+	}
+
+	function play()
+	{
+		if (playing) return;
+		commitPending();
+		if (curTime >= songLen - 0.05) curTime = 0;
+		playing = true;
+		if (inst != null)
+		{
+			inst.pitch = speed;
+			inst.time = curTime * 1000;
+			inst.play();
+		}
+		if (voices != null)
+		{
+			voices.pitch = speed;
+			voices.time = curTime * 1000;
+			voices.play();
+		}
+	}
+
+	function pausePlayback()
+	{
+		playing = false;
+		if (inst != null) inst.pause();
+		if (voices != null) voices.pause();
+	}
+
+	function stop()
+	{
+		pausePlayback();
+		seek(0);
+		tlOff = 0;
+		tlDirty = true;
+	}
+
+	function seek(t:Float)
+	{
+		curTime = Math.max(0, Math.min(songLen, t));
+		if (inst != null) inst.time = curTime * 1000;
+		if (voices != null) voices.time = curTime * 1000;
+	}
+
+	function zoomTimeline(f:Float, anchorPx:Float = -1)
+	{
+		if (anchorPx < 0) anchorPx = tlW / 2;
+		var anchor:Float = timeAt(anchorPx);
+		tlPps = Math.max(6, Math.min(600, tlPps * f));
+		tlOff = Math.max(0, anchor - anchorPx / tlPps);
+		tlDirty = true;
+	}
+
+	function openChart()
+	{
+		if (!fileDialog.completed) return;
+		fileDialog.open(null, 'Open Psych Chart', [new FileFilter('Psych chart', '*.json')], function()
+		{
+			if (fileDialog.data == null) return;
+			try
+			{
+				loadChart(fileDialog.data, fileDialog.path);
+			}
+			catch (e:Dynamic)
+			{
+				setStatus('Could not read chart: ' + e);
+			}
+		});
+	}
+
+	function loadChart(raw:String, path:String)
+	{
+		var root:Dynamic = Json.parse(raw);
+		var s:Dynamic = (root.song == null || Std.isOfType(root.song, String)) ? root : root.song;
+
+		var nm:String = Std.isOfType(s.song, String) ? s.song : '';
+		if (nm == '' && path != null) nm = Path.withoutExtension(Path.withoutDirectory(path));
+		chartName = nm;
+		stageName = s.stage == null ? '-' : Std.string(s.stage);
+		p1Name = s.player1 == null ? '-' : Std.string(s.player1);
+		p2Name = s.player2 == null ? '-' : Std.string(s.player2);
+		gfName = s.gfVersion != null ? Std.string(s.gfVersion) : (s.player3 != null ? Std.string(s.player3) : '-');
+		bpm = s.bpm == null ? 100 : Std.parseFloat(Std.string(s.bpm));
+
+		sections = [];
+		beats = [];
+		var t:Float = 0;
+		var curBpm:Float = bpm;
+		var list:Array<Dynamic> = s.notes == null ? [] : s.notes;
+		for (sec in list)
+		{
+			if (sec.changeBPM == true && sec.bpm != null) curBpm = Std.parseFloat(Std.string(sec.bpm));
+			var nBeats:Float = sec.sectionBeats != null ? Std.parseFloat(Std.string(sec.sectionBeats)) : (sec.lengthInSteps != null ? sec.lengthInSteps / 4 : 4);
+			if (Math.isNaN(nBeats) || nBeats <= 0) nBeats = 4;
+			var beatLen:Float = 60 / Math.max(1, curBpm);
+			sections.push({start: t, end: t + nBeats * beatLen, mustHit: sec.mustHitSection == true, gf: sec.gfSection == true});
+			for (b in 0...Std.int(Math.ceil(nBeats)))
+				beats.push(t + b * beatLen);
+			t += nBeats * beatLen;
+		}
+		songLen = Math.max(1, t);
+
+		loadAudio(nm);
+
+		curTime = 0;
+		tlOff = 0;
+		tlPps = 80;
+		chartInfo.text = 'Song:  ' + chartName + '\nBPM:   ' + bpm + '\nStage: ' + stageName + '\nBF:    ' + p1Name + '\nDad:   ' + p2Name + '\nGF:    '
+			+ gfName + '\nSections: ' + sections.length + '\nLength: ' + fmt(songLen) + (inst == null ? '\n\n(no audio found)' : '');
+		setStatus('Chart loaded: ' + chartName + (inst == null ? '  (audio not found)' : ''));
+		tlDirty = true;
+	}
+
+	function loadAudio(nm:String)
+	{
+		pausePlayback();
+		if (inst != null)
+		{
+			inst.destroy();
+			inst = null;
+		}
+		if (voices != null)
+		{
+			voices.destroy();
+			voices = null;
+		}
+
+		try
+		{
+			var snd:Dynamic = Paths.inst(nm);
+			if (snd != null)
+			{
+				inst = FlxG.sound.load(snd);
+				inst.looped = false;
+				if (inst.length > 0) songLen = Math.max(songLen, inst.length / 1000);
+			}
+		}
+		catch (e:Dynamic) {}
+
+		try
+		{
+			var v:Dynamic = Paths.voices(nm);
+			if (v != null) voices = FlxG.sound.load(v);
+		}
+		catch (e:Dynamic) {}
+	}
+
+	function openData()
+	{
+		if (!fileDialog.completed) return;
+		fileDialog.open(null, 'Open Camera Data', [new FileFilter('Camera data', '*.json')], function()
+		{
+			if (fileDialog.data == null) return;
+			try
+			{
+				deserialize(fileDialog.data);
+				unsaved = false;
+				setStatus('Loaded ' + fileDialog.path);
+			}
+			catch (e:Dynamic)
+			{
+				setStatus('Could not read camera data');
+			}
+		});
+	}
+
+	function serialize():String
+		return Json.stringify({version: 1, song: chartName, bpm: bpm, keyframes: keys}, null, '\t');
+
+	function deserialize(raw:String)
+	{
+		var root:Dynamic = Json.parse(raw);
+		var list:Array<Dynamic> = Std.isOfType(root, Array) ? root : root.keyframes;
+		if (list == null) throw 'no keyframes';
+
+		var out:Array<CamKey> = [];
+		for (k in list)
+			out.push({
+				t: k.t == null ? 0 : k.t,
+				x: k.x == null ? 0 : k.x,
+				y: k.y == null ? 0 : k.y,
+				zoom: k.zoom == null ? 1 : k.zoom,
+				angle: k.angle == null ? 0 : k.angle,
+				ease: k.ease == null ? 'linear' : k.ease,
+				focus: k.focus == null ? 'free' : k.focus
+			});
+		snap();
+		keys = out;
+		sortKeys();
+		sel = keys.length > 0 ? 0 : -1;
+		loadInspector();
+	}
+
+	function saveFile()
+	{
+		if (!fileDialog.completed) return;
+		var name:String = (chartName != '' ? chartName : 'camera') + '-camera.json';
+		fileDialog.save(name, serialize(), function()
+		{
+			unsaved = false;
+			pending = false;
+			setStatus('Saved ' + name);
+		});
 	}
 
 	function exportLua()
 	{
+		if (keys.length == 0)
+		{
+			setStatus('Nothing to export');
+			return;
+		}
 		var l:Array<String> = [];
-		l.push('local zoom = ' + str('zoom'));
-		l.push('local hudZoom = ' + str('hudZoom'));
-		l.push('local speed = ' + str('speed'));
-		l.push('local shakeIntensity = ' + str('shakeIntensity'));
-		l.push('local shakeDuration = ' + str('shakeDuration'));
-		l.push('local offsets = {');
-		l.push('    boyfriend = {' + str('bfX') + ', ' + str('bfY') + '},');
-		l.push('    dad = {' + str('dadX') + ', ' + str('dadY') + '},');
-		l.push('    gf = {' + str('gfX') + ', ' + str('gfY') + '}');
+		l.push('-- Generated by Camera Editor: ' + chartName);
+		l.push('local keys = {');
+		for (k in keys)
+			l.push("    {t = " + Std.int(k.t * 1000) + ", x = " + k.x + ", y = " + k.y + ", zoom = " + k.zoom + ", angle = " + k.angle + ", ease = '" + k.ease
+				+ "', focus = '" + k.focus + "'},");
 		l.push('}');
 		l.push('');
-		l.push('function onCreatePost()');
-		l.push("    setProperty('defaultCamZoom', zoom)");
-		l.push("    setProperty('camGame.zoom', zoom)");
-		l.push("    setProperty('camHUD.zoom', hudZoom)");
-		l.push("    setProperty('cameraSpeed', speed)");
+		l.push('local function ease(name, t)');
+		l.push("    if name == 'quadIn' then return t * t");
+		l.push("    elseif name == 'quadOut' then return 1 - (1 - t) * (1 - t)");
+		l.push("    elseif name == 'quadInOut' then if t < 0.5 then return 2 * t * t else return 1 - 2 * (1 - t) * (1 - t) end");
+		l.push("    elseif name == 'sineInOut' then return -(math.cos(math.pi * t) - 1) / 2");
+		l.push("    elseif name == 'cubeOut' then return 1 - (1 - t) ^ 3");
+		l.push("    elseif name == 'cubeIn' then return t ^ 3");
+		l.push('    end');
+		l.push('    return t');
 		l.push('end');
 		l.push('');
-		l.push('function onMoveCamera(focus)');
-		l.push('    local o = offsets[focus]');
-		l.push('    if o == nil then return end');
-		l.push("    setProperty('camFollow.x', getProperty('camFollow.x') + o[1])");
-		l.push("    setProperty('camFollow.y', getProperty('camFollow.y') + o[2])");
+		l.push('local function resolve(k)');
+		l.push("    if k.focus == 'bf' then return getMidpointX('boyfriend') + k.x, getMidpointY('boyfriend') + k.y end");
+		l.push("    if k.focus == 'dad' then return getMidpointX('dad') + k.x, getMidpointY('dad') + k.y end");
+		l.push("    if k.focus == 'gf' then return getMidpointX('gf') + k.x, getMidpointY('gf') + k.y end");
+		l.push('    return k.x, k.y');
 		l.push('end');
 		l.push('');
-		l.push('function shakeCamera()');
-		l.push("    cameraShake('camGame', shakeIntensity, shakeDuration)");
+		l.push('function onUpdatePost(elapsed)');
+		l.push('    local pos = getSongPosition()');
+		l.push('    if pos < keys[1].t then return end');
+		l.push('    local a, b = keys[#keys], nil');
+		l.push('    for i = 1, #keys - 1 do');
+		l.push('        if pos >= keys[i].t and pos < keys[i + 1].t then a, b = keys[i], keys[i + 1] break end');
+		l.push('    end');
+		l.push('    local x, y = resolve(a)');
+		l.push('    local z, r = a.zoom, a.angle');
+		l.push("    if b ~= nil and b.ease ~= 'CUT' then");
+		l.push('        local p = ease(b.ease, (pos - a.t) / (b.t - a.t))');
+		l.push('        local bx, by = resolve(b)');
+		l.push('        x = x + (bx - x) * p  y = y + (by - y) * p');
+		l.push('        z = z + (b.zoom - z) * p  r = r + (b.angle - r) * p');
+		l.push('    end');
+		l.push("    setProperty('isCameraOnForcedPos', true)");
+		l.push("    setProperty('camFollow.x', x)  setProperty('camFollow.y', y)");
+		l.push("    setProperty('defaultCamZoom', z)  setProperty('camGame.angle', r)");
 		l.push('end');
-		saveText('camera.lua', l.join('\n'));
+
+		if (!fileDialog.completed) return;
+		var name:String = (chartName != '' ? chartName : 'camera') + '-camera.lua';
+		fileDialog.save(name, l.join('\n'), function() setStatus('Exported ' + name));
+	}
+
+	function exitEditor()
+	{
+		if (!unsaved)
+		{
+			if (inst != null) inst.stop();
+			if (voices != null) voices.stop();
+			MusicBeatState.switchState(new SonicEditorMenu());
+			FlxG.sound.playMusic(Paths.music('freakyMenu'));
+		}
+		else openSubState(new ExitConfirmationPrompt());
+	}
+
+	function setStatus(msg:String)
+	{
+		if (statusText != null) statusText.text = msg;
+	}
+
+	function buildMenuBar()
+	{
+		var bar:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, 24, 0xFF2B2B3E);
+		ov(bar);
+
+		menuHL = new FlxSprite().makeGraphic(MENU_W, 24, 0xFF44446A);
+		menuHL.visible = false;
+		ov(menuHL);
+
+		for (i in 0...menuNames.length)
+		{
+			menuX.push(6 + i * MENU_W);
+			var t:FlxText = new FlxText(6 + i * MENU_W, 4, MENU_W, menuNames[i], 14);
+			t.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, CENTER);
+			ov(t);
+		}
+
+		dropGroup = new FlxGroup();
+		add(dropGroup);
+		dropHL = new FlxSprite().makeGraphic(DROP_W, 22, 0xFF44446A);
+		dropHL.visible = false;
+	}
+
+	function menuItems(i:Int):Array<CamMenuItem>
+	{
+		return switch (i)
+		{
+			case 0:
+				[
+					{label: 'Open Chart (Psych .json)...', cb: openChart},
+					{label: 'Open Camera Data...', cb: openData},
+					{label: 'Save                Ctrl+S', cb: saveFile},
+					{label: 'Export Lua script', cb: exportLua},
+					{label: 'Exit                Esc', cb: exitEditor}
+				];
+			case 1:
+				[
+					{label: 'Undo                Ctrl+Z', cb: undo},
+					{label: 'Redo                Ctrl+Y', cb: redo},
+					{label: 'Add Keyframe        K', cb: function() addKeyAt(curTime)},
+					{label: 'Duplicate           Ctrl+D', cb: duplicateSel},
+					{label: 'Delete              Del', cb: deleteSel},
+					{label: 'Generate from sections', cb: generateFromSections},
+					{label: 'Clear all keyframes', cb: clearKeys},
+					{
+						label: (askEnabled ? '[x]' : '[ ]') + ' Save prompts',
+						cb: function() askEnabled = !askEnabled
+					}
+				];
+			case 2:
+				[
+					{
+						label: (showBeats ? '[x]' : '[ ]') + ' Beat grid',
+						cb: function()
+						{
+							showBeats = !showBeats;
+							tlDirty = true;
+						}
+					},
+					{
+						label: (showSections ? '[x]' : '[ ]') + ' Section lane',
+						cb: function()
+						{
+							showSections = !showSections;
+							tlDirty = true;
+						}
+					},
+					{label: (showSafe ? '[x]' : '[ ]') + ' Safe frame', cb: function() showSafe = !showSafe},
+					{label: (followHead ? '[x]' : '[ ]') + ' Follow playhead', cb: function() followHead = !followHead},
+					{label: 'Timeline zoom in', cb: function() zoomTimeline(1.25)},
+					{label: 'Timeline zoom out', cb: function() zoomTimeline(0.8)}
+				];
+			case 3:
+				[
+					{label: 'Play / Pause        Space', cb: togglePlay},
+					{label: 'Stop', cb: stop},
+					{label: 'Speed 0.5x', cb: function() setSpeed(0.5)},
+					{label: 'Speed 1x', cb: function() setSpeed(1)},
+					{label: 'Speed 1.5x', cb: function() setSpeed(1.5)},
+					{label: 'Previous keyframe   [', cb: function() jumpKey(-1)},
+					{label: 'Next keyframe       ]', cb: function() jumpKey(1)}
+				];
+			default:
+				[
+					{label: 'Drag video: move camera (creates keyframe)', cb: function() {}},
+					{label: 'Mouse wheel on video: zoom', cb: function() {}},
+					{label: 'Double-click keyframe lane: add', cb: function() {}},
+					{label: 'Ctrl+wheel timeline: zoom, wheel: scroll', cb: function() {}},
+					{label: 'Drag diamond: move keyframe in time', cb: function() {}}
+				];
+		}
+	}
+
+	function openDrop(i:Int)
+	{
+		closeDrop();
+		openMenu = i;
+		dropItems = menuItems(i);
+
+		var x:Float = menuX[i];
+		var h:Int = dropItems.length * 22 + 6;
+		var box:FlxSprite = new FlxSprite(x, 24).makeGraphic(DROP_W, h, 0xFF2B2B3E);
+		box.cameras = [overlayCam];
+		dropGroup.add(box);
+
+		dropHL.cameras = [overlayCam];
+		dropGroup.add(dropHL);
+
+		for (n in 0...dropItems.length)
+		{
+			var t:FlxText = new FlxText(x + 10, 27 + n * 22, DROP_W - 12, dropItems[n].label, 13);
+			t.setFormat(Paths.font('vcr.ttf'), 13, FlxColor.WHITE, LEFT);
+			t.cameras = [overlayCam];
+			dropGroup.add(t);
+		}
+	}
+
+	function closeDrop()
+	{
+		for (m in dropGroup.members)
+			if (m != null && m != dropHL) m.destroy();
+		dropGroup.clear();
+		dropHL.visible = false;
+		openMenu = -1;
+	}
+
+	function dropIndexAt(mx:Float, my:Float):Int
+	{
+		if (openMenu < 0) return -1;
+		var x:Float = menuX[openMenu];
+		if (mx < x || mx > x + DROP_W) return -1;
+		var idx:Int = Std.int((my - 27) / 22);
+		return (my >= 27 && idx >= 0 && idx < dropItems.length) ? idx : -1;
+	}
+
+	function updateMenu():Bool
+	{
+		var mx:Float = FlxG.mouse.x;
+		var my:Float = FlxG.mouse.y;
+		var overBar:Bool = my >= 0 && my < 24;
+		var hover:Int = -1;
+		if (overBar)
+			for (i in 0...menuNames.length)
+				if (mx >= menuX[i] && mx < menuX[i] + MENU_W) hover = i;
+
+		menuHL.visible = hover >= 0 || openMenu >= 0;
+		if (menuHL.visible) menuHL.x = menuX[hover >= 0 ? hover : openMenu];
+
+		if (openMenu >= 0 && hover >= 0 && hover != openMenu) openDrop(hover);
+
+		if (openMenu >= 0)
+		{
+			var idx:Int = dropIndexAt(mx, my);
+			dropHL.visible = idx >= 0;
+			if (idx >= 0) dropHL.setPosition(menuX[openMenu], 26 + idx * 22);
+		}
+
+		if (!FlxG.mouse.justPressed) return false;
+
+		if (overBar)
+		{
+			if (hover >= 0 && hover != openMenu) openDrop(hover);
+			else closeDrop();
+			return true;
+		}
+		if (openMenu >= 0)
+		{
+			var idx:Int = dropIndexAt(mx, my);
+			var items:Array<CamMenuItem> = dropItems;
+			closeDrop();
+			if (idx >= 0) items[idx].cb();
+			return true;
+		}
+		return false;
+	}
+
+	function jumpKey(dir:Int)
+	{
+		if (keys.length == 0) return;
+		var target:Int = -1;
+		if (dir > 0)
+		{
+			for (i in 0...keys.length)
+				if (keys[i].t > curTime + 0.01)
+				{
+					target = i;
+					break;
+				}
+		}
+		else
+		{
+			var i:Int = keys.length - 1;
+			while (i >= 0)
+			{
+				if (keys[i].t < curTime - 0.01)
+				{
+					target = i;
+					break;
+				}
+				i--;
+			}
+		}
+		if (target < 0) return;
+		selectKey(target);
+		seek(keys[target].t);
+	}
+
+	function mouseIn(x:Float, y:Float, w:Float, h:Float):Bool
+		return FlxG.mouse.x >= x && FlxG.mouse.x < x + w && FlxG.mouse.y >= y && FlxG.mouse.y < y + h;
+
+	function refreshAll()
+	{
+		tlDirty = true;
+		applyCamera();
+	}
+
+	override function update(elapsed:Float)
+	{
+		var typing:Bool = PsychUIInputText.focusOn != null;
+		ClientPrefs.toggleVolumeKeys(!typing);
+
+		if (modal)
+		{
+			super.update(elapsed);
+			return;
+		}
+
+		var consumed:Bool = updateMenu();
+
+		if (!typing)
+		{
+			handleKeys();
+			if (!consumed && openMenu < 0)
+			{
+				handlePreviewMouse();
+				handleTimelineMouse();
+			}
+		}
+
+		if (playing)
+		{
+			if (inst != null)
+			{
+				curTime = inst.time / 1000;
+				if (!inst.playing || curTime >= songLen) pausePlayback();
+			}
+			else
+			{
+				curTime += elapsed * speed;
+				if (curTime >= songLen) pausePlayback();
+			}
+
+			if (followHead && tx(curTime) > tlW - 40)
+			{
+				tlOff = Math.max(0, curTime - 1);
+				tlDirty = true;
+			}
+		}
+
+		if (pending && commitTimer > 0 && !FlxG.mouse.pressed)
+		{
+			commitTimer -= elapsed;
+			if (commitTimer <= 0) commitPending();
+		}
+
+		if (tlDirty) redrawTimeline();
+
+		var hx:Float = tx(curTime);
+		head.visible = hx >= 0 && hx < tlW;
+		head.x = TLX + hx - 1;
+
+		applyCamera();
+		timeText.text = fmt(curTime) + ' / ' + fmt(songLen) + (unsaved ? '   * unsaved' : '') + '   keys: ' + keys.length;
+
+		super.update(elapsed);
+	}
+
+	function handleKeys()
+	{
+		var ctrl:Bool = FlxG.keys.pressed.CONTROL;
+
+		if (FlxG.keys.justPressed.ESCAPE)
+		{
+			if (openMenu >= 0) closeDrop();
+			else exitEditor();
+			return;
+		}
+		if (ctrl && FlxG.keys.justPressed.S) saveFile();
+		if (ctrl && FlxG.keys.justPressed.Z) undo();
+		if (ctrl && FlxG.keys.justPressed.Y) redo();
+		if (ctrl && FlxG.keys.justPressed.D) duplicateSel();
+		if (ctrl) return;
+
+		if (FlxG.keys.justPressed.SPACE) togglePlay();
+		if (FlxG.keys.justPressed.K) addKeyAt(curTime);
+		if (FlxG.keys.justPressed.DELETE) deleteSel();
+		if (FlxG.keys.justPressed.LBRACKET) jumpKey(-1);
+		if (FlxG.keys.justPressed.RBRACKET) jumpKey(1);
+		if (FlxG.keys.justPressed.HOME) seek(0);
+		if (FlxG.keys.justPressed.END) seek(songLen);
+
+		var step:Float = FlxG.keys.pressed.SHIFT ? 1.0 : 0.1;
+		if (FlxG.keys.justPressed.LEFT)
+		{
+			seek(curTime - step);
+			tlDirty = true;
+		}
+		if (FlxG.keys.justPressed.RIGHT)
+		{
+			seek(curTime + step);
+			tlDirty = true;
+		}
+	}
+
+	function handlePreviewMouse()
+	{
+		var over:Bool = mouseIn(PX, PY, PW, PH);
+
+		if (over && FlxG.mouse.wheel != 0 && !playing)
+		{
+			ensureKeyAtPlayhead();
+			if (sel >= 0)
+			{
+				var k:CamKey = keys[sel];
+				k.zoom = r2(Math.max(0.1, Math.min(6, k.zoom * (FlxG.mouse.wheel > 0 ? 1.06 : 1 / 1.06))));
+				loadInspector();
+				changed('Keyframe at ' + fmt(k.t) + ' zoom changed', false);
+			}
+		}
+
+		if (FlxG.mouse.justPressed && over)
+		{
+			if (playing) setStatus('Pause the video to edit the camera');
+			else
+			{
+				panning = true;
+				panMoved = false;
+			}
+		}
+
+		if (panning && FlxG.mouse.pressed)
+		{
+			var dx:Float = FlxG.mouse.deltaX;
+			var dy:Float = FlxG.mouse.deltaY;
+			if (dx != 0 || dy != 0)
+			{
+				if (!panMoved)
+				{
+					panMoved = true;
+					ensureKeyAtPlayhead();
+				}
+				if (sel >= 0)
+				{
+					var k:CamKey = keys[sel];
+					var scale:Float = 0.5 * Math.max(0.1, k.zoom);
+					k.x = r2(k.x - dx / scale);
+					k.y = r2(k.y - dy / scale);
+					loadInspector();
+				}
+			}
+		}
+
+		if (panning && FlxG.mouse.justReleased)
+		{
+			panning = false;
+			if (panMoved && sel >= 0) changed('Camera position at ' + fmt(keys[sel].t) + ' changed', true);
+		}
+	}
+
+	function ensureKeyAtPlayhead()
+	{
+		var i:Int = findKeyNear(curTime);
+		if (i >= 0)
+		{
+			if (i != sel)
+			{
+				sel = i;
+				loadInspector();
+			}
+			if (!editSnapped)
+			{
+				snap();
+				editSnapped = true;
+			}
+			return;
+		}
+		addKeyAt(curTime, false);
+		editSnapped = true;
+	}
+
+	function handleTimelineMouse()
+	{
+		var mx:Float = FlxG.mouse.x - TLX;
+		var my:Float = FlxG.mouse.y - TLY;
+		var inTl:Bool = mx >= 0 && mx < tlW && my >= 0 && my < TL_H;
+
+		if (inTl && FlxG.mouse.wheel != 0)
+		{
+			if (FlxG.keys.pressed.CONTROL) zoomTimeline(FlxG.mouse.wheel > 0 ? 1.15 : 1 / 1.15, mx);
+			else
+			{
+				tlOff = Math.max(0, tlOff - FlxG.mouse.wheel * 40 / tlPps);
+				tlDirty = true;
+			}
+		}
+
+		if (FlxG.mouse.justPressed && inTl)
+		{
+			var hit:Int = -1;
+			if (my >= KEY_Y && my < KEY_Y + KEY_H)
+			{
+				var best:Float = 9;
+				for (i in 0...keys.length)
+				{
+					var d:Float = Math.abs(tx(keys[i].t) - mx);
+					if (d < best)
+					{
+						best = d;
+						hit = i;
+					}
+				}
+			}
+
+			if (hit >= 0)
+			{
+				selectKey(hit);
+				dragKey = hit;
+				dragGrab = timeAt(mx) - keys[hit].t;
+				dragMoved = false;
+			}
+			else
+			{
+				var now:Float = Timer.stamp();
+				if (my >= KEY_Y && my < KEY_Y + KEY_H && now - lastClick < 0.35 && !playing)
+					addKeyAt(Math.max(0, timeAt(mx)));
+				else
+				{
+					commitPending();
+					scrubbing = true;
+					seek(timeAt(mx));
+					tlDirty = true;
+				}
+				lastClick = now;
+			}
+		}
+
+		if (scrubbing && FlxG.mouse.pressed) seek(timeAt(mx));
+
+		if (dragKey >= 0 && FlxG.mouse.pressed)
+		{
+			var nt:Float = r2(Math.max(0, timeAt(mx) - dragGrab));
+			if (Math.abs(nt - keys[dragKey].t) > 0.001)
+			{
+				if (!dragMoved)
+				{
+					dragMoved = true;
+					snap();
+				}
+				keys[dragKey].t = nt;
+				sortKeys();
+				dragKey = sel;
+				loadInspector();
+			}
+		}
+
+		if (FlxG.mouse.justReleased)
+		{
+			scrubbing = false;
+			if (dragKey >= 0)
+			{
+				if (dragMoved && sel >= 0) changed('Keyframe moved to ' + fmt(keys[sel].t), true);
+				dragKey = -1;
+				dragMoved = false;
+			}
+		}
+	}
+
+	override function destroy()
+	{
+		if (inst != null) inst.destroy();
+		if (voices != null) voices.destroy();
+		if (viewCam != null) FlxG.cameras.remove(viewCam);
+		if (overlayCam != null) FlxG.cameras.remove(overlayCam);
+		super.destroy();
 	}
 }

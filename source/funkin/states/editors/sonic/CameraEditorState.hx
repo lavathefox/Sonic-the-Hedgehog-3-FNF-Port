@@ -2,6 +2,7 @@ package states.editors.sonic;
 
 import flash.net.FileFilter;
 import flixel.FlxCamera;
+import flixel.FlxBasic;
 import flixel.group.FlxGroup;
 import flixel.sound.FlxSound;
 import flixel.tweens.FlxEase;

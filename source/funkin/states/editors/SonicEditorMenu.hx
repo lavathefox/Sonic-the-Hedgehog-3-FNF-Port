@@ -7,6 +7,11 @@ import objects.Character;
 import states.MainMenuState;
 import states.FreeplayState;
 import states.editors.sonic.CameraEditorState;
+import states.editors.sonic.AnimationOffsetEditorState;
+import states.editors.sonic.NoteSkinEditorState;
+import states.editors.sonic.ScriptBuilderEditorState;
+import states.editors.sonic.TitleScreenEditorState;
+import states.editors.sonic.ModPackEditorState;
 
 class SonicEditorMenu extends MusicBeatState
 {

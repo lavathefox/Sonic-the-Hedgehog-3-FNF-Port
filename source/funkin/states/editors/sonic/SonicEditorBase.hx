@@ -58,32 +58,32 @@ class SonicEditorBase extends MusicBeatState implements PsychUIEventHandler.Psyc
 	var previewW:Float = 0;
 	var previewH:Float = 0;
 
-	static function mk(key:String, label:String, type:String, def:Dynamic, min:Float = 0, max:Float = 0, step:Float = 1, ?options:Array<String>):SonicField
+	function mk(key:String, label:String, type:String, def:Dynamic, min:Float = 0, max:Float = 0, step:Float = 1, ?options:Array<String>):SonicField
 	{
 		return {key: key, label: label, type: type, def: def, min: min, max: max, step: step, options: options};
 	}
 
-	static function fStr(key:String, label:String, def:String = ''):SonicField
+	function fStr(key:String, label:String, def:String = ''):SonicField
 	{
 		return mk(key, label, 'string', def);
 	}
 
-	static function fInt(key:String, label:String, def:Int = 0, min:Float = 0, max:Float = 999, step:Float = 1):SonicField
+	function fInt(key:String, label:String, def:Int = 0, min:Float = 0, max:Float = 999, step:Float = 1):SonicField
 	{
 		return mk(key, label, 'int', def, min, max, step);
 	}
 
-	static function fFloat(key:String, label:String, def:Float = 0, min:Float = -99999, max:Float = 99999, step:Float = 0.1):SonicField
+	function fFloat(key:String, label:String, def:Float = 0, min:Float = -99999, max:Float = 99999, step:Float = 0.1):SonicField
 	{
 		return mk(key, label, 'float', def, min, max, step);
 	}
 
-	static function fBool(key:String, label:String, def:Bool = false):SonicField
+	function fBool(key:String, label:String, def:Bool = false):SonicField
 	{
 		return mk(key, label, 'bool', def);
 	}
 
-	static function fList(key:String, label:String, options:Array<String>, ?def:String):SonicField
+	function fList(key:String, label:String, options:Array<String>, ?def:String):SonicField
 	{
 		return mk(key, label, 'list', def != null ? def : options[0], 0, 0, 1, options);
 	}

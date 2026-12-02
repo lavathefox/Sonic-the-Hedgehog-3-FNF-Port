@@ -78,6 +78,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	static final DAD_POS:Array<Float> = [360, 400];
 	static final GF_POS:Array<Float> = [620, 330];
 
+	static inline var NO_CHART_TEXT:String = 'No chart loaded.\nUse "Open Chart..." to load a Psych .json chart.';
+
 	var keys:Array<CamKey> = [];
 	var sel:Int = -1;
 	var unsaved:Bool = false;
@@ -126,6 +128,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	var fileDialog:FileDialogHandler;
 	var uiBox:PsychUIBox;
+	var transportGroup:FlxGroup;
 	var stTime:PsychUINumericStepper;
 	var stX:PsychUINumericStepper;
 	var stY:PsychUINumericStepper;
@@ -145,6 +148,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var menuHL:FlxSprite;
 
 	var popup:FlxGroup;
+	var popupMsg:FlxText;
 	var modal:Bool = false;
 	var popupClosing:Bool = false;
 
@@ -198,9 +202,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		setStatus('Open a Psych chart: File > Open Chart  |  SPACE play  |  K add keyframe  |  drag the video to move the camera');
 
 		buildMenuBar();
-
-		popup = new FlxGroup();
-		add(popup);
+		buildPopup();
 
 		FlxG.mouse.visible = true;
 		if (FlxG.sound.music != null) FlxG.sound.music.stop();
@@ -514,14 +516,18 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		{
 			if (item == null) continue;
 			var d:Dynamic = item;
+			var e:String = d.ease == null ? 'linear' : Std.string(d.ease);
+			var f:String = d.focus == null ? 'free' : Std.string(d.focus);
+			if (EASES.indexOf(e) < 0) e = 'linear';
+			if (FOCUS.indexOf(f) < 0) f = 'free';
 			out.push({
 				t: nz(d.t, 0),
 				x: nz(d.x, 0),
 				y: nz(d.y, 0),
 				zoom: Math.max(0.1, nz(d.zoom, 1)),
 				angle: nz(d.angle, 0),
-				ease: d.ease == null ? 'linear' : Std.string(d.ease),
-				focus: d.focus == null ? 'free' : Std.string(d.focus)
+				ease: e,
+				focus: f
 			});
 		}
 		keys = out;
@@ -610,7 +616,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function duplicateSel()
 	{
-		if (sel < 0) return;
+		if (sel < 0 || sel >= keys.length) return;
 		snap();
 		var src:CamKey = keys[sel];
 		var k:CamKey = {
@@ -739,11 +745,9 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (askEnabled) askSave(pendingReason);
 	}
 
-	function askSave(reason:String)
+	function buildPopup()
 	{
-		modal = true;
-		popup.visible = true;
-		uiBox.active = false;
+		popup = new FlxGroup();
 
 		var w:Int = 460;
 		var h:Int = 170;
@@ -755,10 +759,10 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		var bar:FlxSprite = new FlxSprite(x, y).makeGraphic(w, 26, 0xFF3C3C5C);
 		var title:FlxText = new FlxText(x + 10, y + 5, w - 20, 'Camera Editor - Keyframe changed', 14);
 		title.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT);
-		var msg:FlxText = new FlxText(x + 16, y + 40, w - 32, reason + '\n\nDo you want to save your camera data now?', 14);
-		msg.setFormat(Paths.font('vcr.ttf'), 14, 0xFFD8D8F0, LEFT);
+		popupMsg = new FlxText(x + 16, y + 40, w - 32, '', 14);
+		popupMsg.setFormat(Paths.font('vcr.ttf'), 14, 0xFFD8D8F0, LEFT);
 
-		for (o in [dim, box, bar, title, msg])
+		for (o in [dim, box, bar, title, popupMsg])
 		{
 			o.cameras = [overlayCam];
 			popup.add(o);
@@ -776,7 +780,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			{
 				askEnabled = false;
 				closePopup();
-				setStatus('Save prompts disabled for this session (Edit > Enable Save Prompts)');
+				setStatus('Save prompts disabled for this session (Edit > Save prompts)');
 			}
 		];
 		for (i in 0...3)
@@ -785,22 +789,41 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			b.cameras = [overlayCam];
 			popup.add(b);
 		}
+
+		popup.visible = false;
+		popup.active = false;
+		add(popup);
+	}
+
+	function askSave(reason:String)
+	{
+		closeDrop();
+		modal = true;
+		popupClosing = false;
+		popupMsg.text = reason + '\n\nDo you want to save your camera data now?';
+		popup.visible = true;
+		popup.active = true;
+		setLocked(true);
 	}
 
 	function closePopup()
 	{
 		popupClosing = true;
-		popup.visible = false;
 	}
 
 	function finishClosePopup()
 	{
 		popupClosing = false;
-		for (m in popup.members)
-			if (m != null) m.destroy();
-		popup.clear();
+		popup.visible = false;
+		popup.active = false;
 		modal = false;
-		uiBox.active = true;
+		setLocked(false);
+	}
+
+	function setLocked(v:Bool)
+	{
+		if (uiBox != null) uiBox.active = !v;
+		if (transportGroup != null) transportGroup.active = !v;
 	}
 
 	function buildInspector()
@@ -838,7 +861,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		tab.add(new PsychUIButton(230, btnY, 'Delete', deleteSel));
 		tab.add(new PsychUIButton(320, btnY, 'Apply', function()
 		{
-			if (sel >= 0) changed('Keyframe at ' + fmt(keys[sel].t) + ' edited', true);
+			if (sel >= 0 && sel < keys.length) changed('Keyframe at ' + fmt(keys[sel].t) + ' edited', true);
 		}));
 		tab.add(new PsychUIButton(10, btnY + 30, 'Use current view', useCurrentView, 120));
 		tab.add(new PsychUIButton(140, btnY + 30, 'Gen. from sections', generateFromSections, 140));
@@ -849,7 +872,12 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		tab.add(ddFocus);
 
 		var ct = uiBox.getTab('Chart').menu;
-		chartInfo = new FlxText(10, 12, 360, '', 12);
+		ct.add(new PsychUIButton(10, 10, 'Open Chart...', openChart, 150));
+		ct.add(new PsychUIButton(170, 10, 'Open Camera Data...', openData, 170));
+		ct.add(new PsychUIButton(10, 40, 'Save', saveFile, 80));
+		ct.add(new PsychUIButton(100, 40, 'Export Lua', exportLua, 100));
+
+		chartInfo = new FlxText(10, 80, 360, NO_CHART_TEXT, 12);
 		ct.add(chartInfo);
 
 		add(uiBox);
@@ -857,7 +885,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function useCurrentView()
 	{
-		if (sel < 0) return;
+		if (sel < 0 || sel >= keys.length) return;
 		snap();
 		var v:CamValue = evalAt(curTime);
 		var k:CamKey = keys[sel];
@@ -914,13 +942,15 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	function buildTransport()
 	{
 		var y:Float = TLY + TL_H + 8;
-		add(new PsychUIButton(TLX, y, 'Play/Pause', togglePlay, 100));
-		add(new PsychUIButton(TLX + 110, y, 'Stop', stop));
-		add(new PsychUIButton(TLX + 200, y, '0.5x', function() setSpeed(0.5), 50));
-		add(new PsychUIButton(TLX + 260, y, '1x', function() setSpeed(1), 50));
-		add(new PsychUIButton(TLX + 320, y, '1.5x', function() setSpeed(1.5), 50));
-		add(new PsychUIButton(TLX + 400, y, 'Zoom -', function() zoomTimeline(0.8), 70));
-		add(new PsychUIButton(TLX + 480, y, 'Zoom +', function() zoomTimeline(1.25), 70));
+		transportGroup = new FlxGroup();
+		transportGroup.add(new PsychUIButton(TLX, y, 'Play/Pause', togglePlay, 100));
+		transportGroup.add(new PsychUIButton(TLX + 110, y, 'Stop', stop));
+		transportGroup.add(new PsychUIButton(TLX + 200, y, '0.5x', function() setSpeed(0.5), 50));
+		transportGroup.add(new PsychUIButton(TLX + 260, y, '1x', function() setSpeed(1), 50));
+		transportGroup.add(new PsychUIButton(TLX + 320, y, '1.5x', function() setSpeed(1.5), 50));
+		transportGroup.add(new PsychUIButton(TLX + 400, y, 'Zoom -', function() zoomTimeline(0.8), 70));
+		transportGroup.add(new PsychUIButton(TLX + 480, y, 'Zoom +', function() zoomTimeline(1.25), 70));
+		add(transportGroup);
 
 		timeText = new FlxText(TLX + 570, y + 3, 300, '', 16);
 		timeText.setFormat(Paths.font('vcr.ttf'), 16, FlxColor.WHITE, LEFT);
@@ -1022,6 +1052,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		p2Name = s.player2 == null ? '-' : Std.string(s.player2);
 		gfName = s.gfVersion != null ? Std.string(s.gfVersion) : (s.player3 != null ? Std.string(s.player3) : '-');
 		bpm = s.bpm == null ? 100 : Std.parseFloat(Std.string(s.bpm));
+		if (Math.isNaN(bpm) || bpm <= 0) bpm = 100;
 
 		sections = [];
 		beats = [];
@@ -1096,6 +1127,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			{
 				deserialize(fileDialog.data);
 				unsaved = false;
+				pending = false;
 				setStatus('Loaded ' + fileDialog.path);
 			}
 			catch (e:Dynamic)
@@ -1152,6 +1184,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			setStatus('Nothing to export');
 			return;
 		}
+		if (!fileDialog.completed) return;
+
 		var l:Array<String> = [];
 		l.push('-- Generated by Camera Editor: ' + chartName);
 		l.push('local keys = {');
@@ -1198,7 +1232,6 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		l.push("    setProperty('defaultCamZoom', z)  setProperty('camGame.angle', r)");
 		l.push('end');
 
-		if (!fileDialog.completed) return;
 		var name:String = (chartName != '' ? chartName : 'camera') + '-camera.lua';
 		fileDialog.save(name, l.join('\n'), function() setStatus('Exported ' + name));
 	}
@@ -1587,7 +1620,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (panning && FlxG.mouse.justReleased)
 		{
 			panning = false;
-			if (panMoved && sel >= 0) changed('Camera position at ' + fmt(keys[sel].t) + ' changed', true);
+			if (panMoved && sel >= 0 && sel < keys.length) changed('Camera position at ' + fmt(keys[sel].t) + ' changed', true);
 		}
 	}
 
@@ -1670,7 +1703,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 		if (scrubbing && FlxG.mouse.pressed) seek(timeAt(mx));
 
-		if (dragKey >= 0 && FlxG.mouse.pressed)
+		if (dragKey >= 0 && dragKey < keys.length && FlxG.mouse.pressed)
 		{
 			var nt:Float = r2(Math.max(0, timeAt(mx) - dragGrab));
 			if (Math.abs(nt - keys[dragKey].t) > 0.001)
@@ -1692,7 +1725,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			scrubbing = false;
 			if (dragKey >= 0)
 			{
-				if (dragMoved && sel >= 0) changed('Keyframe moved to ' + fmt(keys[sel].t), true);
+				if (dragMoved && sel >= 0 && sel < keys.length) changed('Keyframe moved to ' + fmt(keys[sel].t), true);
 				dragKey = -1;
 				dragMoved = false;
 			}
@@ -1701,12 +1734,15 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	override function destroy()
 	{
+		ClientPrefs.toggleVolumeKeys(true);
 		if (inst != null) inst.destroy();
 		if (voices != null) voices.destroy();
+
+		super.destroy();
+
 		if (viewCam != null) FlxG.cameras.remove(viewCam);
 		if (overlayCam != null) FlxG.cameras.remove(overlayCam);
 		viewCam = null;
 		overlayCam = null;
-		super.destroy();
 	}
 }

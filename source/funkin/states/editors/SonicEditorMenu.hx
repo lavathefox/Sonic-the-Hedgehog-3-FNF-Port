@@ -6,32 +6,38 @@ import objects.Character;
 
 import states.MainMenuState;
 import states.FreeplayState;
+import states.editors.sonic.CameraEditorState;
 
 class SonicEditorMenu extends MusicBeatState
 {
+	static var lastSelected:Int = 0;
+
 	var options:Array<String> = [
 		'Chart Editor',
 		'Character Editor',
 		'Stage Editor',
-		'Week Editor',
-		'Menu Character Editor',
-		'Dialogue Editor',
-		'Dialogue Portrait Editor',
-		'Note Splash Editor',
-		'Save Slot Editor',
-		'Stage Physics Editor',
-		'Rings Editor',
-		'Icon Editor',
+		'Camera Editor',
 		'Animation Offset Editor',
-		'Script Builder',
-		'Color Palette Editor',
 		'Note Skin Editor',
-		'Sound Test Editor',
-		'Mod Pack Editor',
-		'Credits Editor',
+		'Script Builder',
 		'Title Screen Editor',
-		'Achievement Editor'
+		'Week Editor',
+		'Mod Pack Editor'
 	];
+
+	var descriptions:Map<String, String> = [
+		'Chart Editor' => 'Create and edit song charts, events and sections',
+		'Character Editor' => 'Edit characters, animations, offsets and icons',
+		'Stage Editor' => 'Place and edit stage objects and layers',
+		'Camera Editor' => 'Open a chart and keyframe camera position, zoom and angle on a timeline',
+		'Animation Offset Editor' => 'Tune animation offsets in real time',
+		'Note Skin Editor' => 'Customize note skins and strum visuals',
+		'Script Builder' => 'Build Lua scripts without writing code',
+		'Title Screen Editor' => 'Edit the title screen layout and timing',
+		'Week Editor' => 'Create and edit story mode weeks',
+		'Mod Pack Editor' => 'Package your mod for sharing'
+	];
+
 	private var grpTexts:FlxTypedGroup<Alphabet>;
 	private var directories:Array<String> = [null];
 
@@ -39,6 +45,8 @@ class SonicEditorMenu extends MusicBeatState
 	private var curDirectory = 0;
 	private var directoryTxt:FlxText;
 	private var countTxt:FlxText;
+	private var descTxt:FlxText;
+	private var titleTxt:FlxText;
 
 	override function create()
 	{
@@ -64,18 +72,29 @@ class SonicEditorMenu extends MusicBeatState
 			leText.snapToPosition();
 		}
 
+		titleTxt = new FlxText(20, 10, 0, 'EDITORS', 24);
+		titleTxt.setFormat(Paths.font("vcr.ttf"), 24, FlxColor.WHITE, LEFT);
+		titleTxt.scrollFactor.set();
+		add(titleTxt);
+
 		countTxt = new FlxText(0, 10, FlxG.width - 20, '', 24);
 		countTxt.setFormat(Paths.font("vcr.ttf"), 24, FlxColor.WHITE, RIGHT);
 		countTxt.scrollFactor.set();
 		add(countTxt);
 
-		#if MODS_ALLOWED
-		var textBG:FlxSprite = new FlxSprite(0, FlxG.height - 42).makeGraphic(FlxG.width, 42, 0xFF000000);
+		var barH:Int = #if MODS_ALLOWED 84 #else 42 #end;
+		var textBG:FlxSprite = new FlxSprite(0, FlxG.height - barH).makeGraphic(FlxG.width, barH, 0xFF000000);
 		textBG.alpha = 0.6;
 		add(textBG);
 
-		directoryTxt = new FlxText(textBG.x, textBG.y + 4, FlxG.width, '', 32);
-		directoryTxt.setFormat(Paths.font("vcr.ttf"), 32, FlxColor.WHITE, CENTER);
+		descTxt = new FlxText(0, textBG.y + 8, FlxG.width, '', 24);
+		descTxt.setFormat(Paths.font("vcr.ttf"), 24, 0xFFD8D8F0, CENTER);
+		descTxt.scrollFactor.set();
+		add(descTxt);
+
+		#if MODS_ALLOWED
+		directoryTxt = new FlxText(0, textBG.y + 46, FlxG.width, '', 28);
+		directoryTxt.setFormat(Paths.font("vcr.ttf"), 28, FlxColor.WHITE, CENTER);
 		directoryTxt.scrollFactor.set();
 		add(directoryTxt);
 
@@ -88,6 +107,8 @@ class SonicEditorMenu extends MusicBeatState
 		if(found > -1) curDirectory = found;
 		changeDirectory();
 		#end
+
+		curSelected = Std.int(Math.min(lastSelected, options.length - 1));
 		changeSelection();
 
 		FlxG.mouse.visible = false;
@@ -122,6 +143,7 @@ class SonicEditorMenu extends MusicBeatState
 
 		if (controls.ACCEPT)
 		{
+			lastSelected = curSelected;
 			switch(options[curSelected]) {
 				case 'Chart Editor':
 					LoadingState.loadAndSwitchState(new ChartingState(), false);
@@ -129,44 +151,22 @@ class SonicEditorMenu extends MusicBeatState
 					LoadingState.loadAndSwitchState(new CharacterEditorState(Character.DEFAULT_CHARACTER, false));
 				case 'Stage Editor':
 					LoadingState.loadAndSwitchState(new StageEditorState());
-				case 'Week Editor':
-					MusicBeatState.switchState(new WeekEditorState());
-				case 'Menu Character Editor':
-					MusicBeatState.switchState(new MenuCharacterEditorState());
-				case 'Dialogue Editor':
-					LoadingState.loadAndSwitchState(new DialogueEditorState(), false);
-				case 'Dialogue Portrait Editor':
-					LoadingState.loadAndSwitchState(new DialogueCharacterEditorState(), false);
-				case 'Note Splash Editor':
-					MusicBeatState.switchState(new NoteSplashEditorState());
-				case 'Save Slot Editor':
-					MusicBeatState.switchState(new SaveSlotEditorState());
-				case 'Stage Physics Editor':
-					MusicBeatState.switchState(new StagePhysicsEditorState());
-				case 'Rings Editor':
-					MusicBeatState.switchState(new RingsEditorState());
-				case 'Icon Editor':
-					MusicBeatState.switchState(new IconEditorState());
+				case 'Camera Editor':
+					MusicBeatState.switchState(new CameraEditorState());
 				case 'Animation Offset Editor':
 					MusicBeatState.switchState(new AnimationOffsetEditorState());
-				case 'Script Builder':
-					MusicBeatState.switchState(new ScriptBuilderEditorState());
-				case 'Color Palette Editor':
-					MusicBeatState.switchState(new ColorPaletteEditorState());
 				case 'Note Skin Editor':
 					MusicBeatState.switchState(new NoteSkinEditorState());
-				case 'Sound Test Editor':
-					MusicBeatState.switchState(new SoundTestEditorState());
-				case 'Mod Pack Editor':
-					MusicBeatState.switchState(new ModPackEditorState());
-				case 'Credits Editor':
-					MusicBeatState.switchState(new CreditsEditorState());
+				case 'Script Builder':
+					MusicBeatState.switchState(new ScriptBuilderEditorState());
 				case 'Title Screen Editor':
 					MusicBeatState.switchState(new TitleScreenEditorState());
-				case 'Achievement Editor':
-					MusicBeatState.switchState(new AchievementEditorState());
+				case 'Week Editor':
+					MusicBeatState.switchState(new WeekEditorState());
+				case 'Mod Pack Editor':
+					MusicBeatState.switchState(new ModPackEditorState());
 			}
-			FlxG.sound.music.volume = 0;
+			if (FlxG.sound.music != null) FlxG.sound.music.volume = 0;
 			FreeplayState.destroyFreeplayVocals();
 		}
 
@@ -185,6 +185,9 @@ class SonicEditorMenu extends MusicBeatState
 		FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
 		curSelected = FlxMath.wrap(curSelected + change, 0, options.length - 1);
 		countTxt.text = (curSelected + 1) + ' / ' + options.length;
+
+		var desc:String = descriptions.get(options[curSelected]);
+		descTxt.text = desc == null ? '' : desc;
 	}
 
 	#if MODS_ALLOWED

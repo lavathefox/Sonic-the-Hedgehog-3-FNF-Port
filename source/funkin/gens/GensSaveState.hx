@@ -26,14 +26,17 @@ typedef StateInfo =
 
 class GensSaveState
 {
-	public static inline var VERSION:Int = 2;
+	public static inline var VERSION:Int = 3;
 	public static inline var MIN_VERSION:Int = 1;
 
 	static inline var FORMAT:String = "gens-state";
 	static inline var PLAY_TIMEOUT:Int = 3600;
 	static inline var MUSIC_DELAY:Int = 3;
+	static inline var REWIND_EVERY:Int = 90;
+	static inline var REWIND_MAX:Int = 40;
 
 	public static var tolerant:Bool = true;
+	public static var rewindEnabled:Bool = true;
 	public static var busy(get, never):Bool;
 
 	static var romFile:String = "";
@@ -47,6 +50,11 @@ class GensSaveState
 	static var playWait:Int = 0;
 	static var musicWait:Int = 0;
 	static var recovered:Bool = false;
+	static var liveLoad:Bool = false;
+
+	static var memory:Map<Int, String> = new Map();
+	static var rewindBuffer:Array<Dynamic> = [];
+	static var rewindTick:Int = 0;
 
 	public static function configure(rom:String, folder:Void->String, message:String->Void, onResume:Void->Void):Void
 	{
@@ -61,6 +69,7 @@ class GensSaveState
 
 	public static function exists(slot:Int):Bool
 	{
+		if (memory.exists(slot)) return true;
 		try
 		{
 			return FileSystem.exists(file(slot));
@@ -71,9 +80,14 @@ class GensSaveState
 
 	public static function info(slot:Int):StateInfo
 	{
-		if (!exists(slot)) return {exists: false, valid: false, label: ""};
+		var body:Dynamic = null;
+		if (memory.exists(slot)) body = unpack(memory.get(slot));
 
-		var body = read(file(slot));
+		if (body == null)
+		{
+			if (!exists(slot)) return {exists: false, valid: false, label: ""};
+			body = read(file(slot));
+		}
 		if (body == null) return {exists: true, valid: false, label: "corrupt"};
 
 		return {exists: true, valid: true, label: describe(body)};
@@ -82,20 +96,51 @@ class GensSaveState
 	public static function save(slot:Int):Bool
 	{
 		if (!canCapture()) return say("CANNOT SAVE RIGHT NOW");
-		var ok = write(file(slot));
-		return say(ok ? "STATE " + slot + " SAVED" : "STATE " + slot + " SAVE FAILED", ok);
+
+		var text:String = null;
+		try
+		{
+			text = pack(capture());
+		}
+		catch (e:Dynamic) {}
+		if (text == null) return say("STATE " + slot + " SAVE FAILED");
+
+		memory.set(slot, text);
+		var ok = writeText(file(slot), text);
+		return say(ok ? "STATE " + slot + " SAVED" : "STATE " + slot + " SAVED (MEMORY ONLY)", true);
 	}
 
 	public static function saveAs(path:String):Bool
 	{
 		if (!canCapture()) return say("CANNOT SAVE RIGHT NOW");
+
+		var text:String = null;
+		try
+		{
+			text = pack(capture());
+		}
+		catch (e:Dynamic) {}
+
 		var name = Path.withoutDirectory(path).toUpperCase();
-		var ok = write(path);
+		var ok = text != null && writeText(path, text);
 		return say(ok ? "STATE SAVED: " + name : "STATE SAVE FAILED", ok);
 	}
 
 	public static function load(slot:Int):Bool
 	{
+		if (busy) return say("STATE LOAD IN PROGRESS");
+
+		if (memory.exists(slot))
+		{
+			var body = unpack(memory.get(slot));
+			if (body != null)
+			{
+				recovered = false;
+				var ok = apply(body);
+				return say(ok ? "STATE " + slot + " LOADED" + (liveLoad ? " (LIVE)" : "") : "STATE LOAD FAILED", ok);
+			}
+		}
+
 		if (!exists(slot)) return say("STATE " + slot + " NOT FOUND");
 		return loadFrom(file(slot), "STATE " + slot);
 	}
@@ -109,7 +154,35 @@ class GensSaveState
 		if (body == null) return say("STATE IS CORRUPT");
 
 		var ok = apply(body);
-		return say(ok ? "STATE LOADED: " + label + (recovered ? " (BACKUP)" : "") : "STATE LOAD FAILED", ok);
+		return say(ok ? "STATE LOADED: " + label + (liveLoad ? " (LIVE)" : "") + (recovered ? " (BACKUP)" : "") : "STATE LOAD FAILED", ok);
+	}
+
+		public static function rewind():Bool
+	{
+		var pi = PlayState.instance;
+		if (busy || pi == null || !Std.isOfType(FlxG.state, PlayState)) return say("NOTHING TO REWIND");
+
+		var now:Float = Conductor.songPosition;
+		while (rewindBuffer.length > 0)
+		{
+			var p:Dynamic = rewindBuffer.pop();
+			if (fnum(p.position) > now - 800 && rewindBuffer.length > 0) continue;
+			if (!sameSong(p))
+			{
+				rewindBuffer = [];
+				break;
+			}
+			var ok = restoreInPlace(p);
+			rewindTick = 0;
+			return say(ok ? "REWIND" : "REWIND FAILED", ok);
+		}
+		return say("NOTHING TO REWIND");
+	}
+
+	public static function clearRewind():Void
+	{
+		rewindBuffer = [];
+		rewindTick = 0;
 	}
 
 	public static function cancel():Void
@@ -128,6 +201,7 @@ class GensSaveState
 			else if (pi != null && pi != previousPlay && Std.isOfType(FlxG.state, PlayState) && !pi.startingSong)
 			{
 				applyPlayStats(pi, pendingPlay);
+				applyLive(pi, pendingPlay);
 				clearPlay();
 			}
 		}
@@ -137,6 +211,8 @@ class GensSaveState
 			restoreMusic(pendingMusic);
 			pendingMusic = null;
 		}
+
+		tickRewind();
 	}
 
 	static function get_busy():Bool
@@ -156,6 +232,49 @@ class GensSaveState
 
 	static function canCapture():Bool
 		return FlxG.state != null && !Std.isOfType(FlxG.state, LoadingState) && pendingPlay == null && pendingMusic == null;
+
+	static function fnum(v:Dynamic, def:Float = 0):Float
+	{
+		if (v == null) return def;
+		var f:Float = Std.parseFloat(Std.string(v));
+		return (Math.isNaN(f) || !Math.isFinite(f)) ? def : f;
+	}
+
+	static function prop(o:Dynamic, name:String):Dynamic
+	{
+		if (o == null) return null;
+		try
+		{
+			return Reflect.getProperty(o, name);
+		}
+		catch (e:Dynamic) {}
+		return null;
+	}
+
+	static function put(o:Dynamic, name:String, v:Dynamic):Void
+	{
+		if (o == null) return;
+		try
+		{
+			Reflect.setProperty(o, name, v);
+		}
+		catch (e:Dynamic) {}
+	}
+
+	static function call(o:Dynamic, name:String, args:Array<Dynamic>):Dynamic
+	{
+		if (o == null) return null;
+		try
+		{
+			var fn = Reflect.field(o, name);
+			if (fn != null) return Reflect.callMethod(o, fn, args);
+		}
+		catch (e:Dynamic) {}
+		return null;
+	}
+
+	static function noteKey(t:Float, d:Int, mp:Bool, sus:Bool):String
+		return t + ":" + d + ":" + (mp ? 1 : 0) + (sus ? "s" : "h");
 
 	static function describe(body:Dynamic):String
 	{
@@ -198,6 +317,8 @@ class GensSaveState
 		var pos:Float = Conductor.songPosition;
 		if (pos < 0) pos = 0;
 
+		var music = FlxG.sound.music;
+
 		return {
 			song: Song.loadedSongName,
 			diffPath: Difficulty.getFilePath(),
@@ -211,6 +332,7 @@ class GensSaveState
 			campaignMisses: PlayState.campaignMisses,
 			deaths: PlayState.deathCounter,
 			position: pos,
+			musicTime: music != null ? music.time : pos,
 			score: pi.songScore,
 			hits: pi.songHits,
 			misses: pi.songMisses,
@@ -218,8 +340,107 @@ class GensSaveState
 			health: pi.health,
 			played: pi.totalPlayed,
 			notesHit: pi.totalNotesHit,
-			ratings: ratings
+			ratings: ratings,
+			notes: captureNotes(pi),
+			events: captureEvents(pi),
+			cam: captureCamera(pi),
+			chars: {bf: captureChar(prop(pi, "boyfriend")), dad: captureChar(prop(pi, "dad")), gf: captureChar(prop(pi, "gf"))}
 		};
+	}
+
+	static function captureNotes(pi:Dynamic):Array<Dynamic>
+	{
+		var all:Array<Dynamic> = [];
+
+		var group:Dynamic = prop(pi, "notes");
+		if (group != null)
+		{
+			var mem:Array<Dynamic> = group.members;
+			if (mem != null)
+				for (n in mem)
+					if (n != null) all.push(n);
+		}
+
+		var un:Array<Dynamic> = prop(pi, "unspawnNotes");
+		if (un != null)
+			for (n in un)
+				if (n != null) all.push(n);
+
+		var out:Array<Dynamic> = [];
+		for (n in all)
+		{
+			if (n.exists == false || n.wasGoodHit == true || n.tooLate == true) continue;
+
+			var sus:Bool = n.isSustainNote == true;
+			var par:Dynamic = sus ? n.parent : null;
+			if (sus && par == null) continue;
+
+			out.push({
+				t: fnum(n.strumTime),
+				d: Std.int(n.noteData),
+				mp: n.mustPress == true,
+				sus: sus,
+				len: fnum(n.sustainLength),
+				type: n.noteType == null ? "" : Std.string(n.noteType),
+				gf: n.gfNote == true,
+				na: n.noAnimation == true,
+				pk: sus ? noteKey(fnum(par.strumTime), Std.int(par.noteData), par.mustPress == true, false) : ""
+			});
+		}
+
+		out.sort(function(a:Dynamic, b:Dynamic):Int
+		{
+			if (a.t < b.t) return -1;
+			if (a.t > b.t) return 1;
+			if (a.sus == b.sus) return 0;
+			return a.sus ? 1 : -1;
+		});
+		return out;
+	}
+
+	static function captureEvents(pi:Dynamic):Array<Dynamic>
+	{
+		var out:Array<Dynamic> = [];
+		var ev:Array<Dynamic> = prop(pi, "eventNotes");
+		if (ev != null)
+			for (e in ev)
+				out.push({t: fnum(e.strumTime), e: Std.string(e.event), v1: Std.string(e.value1), v2: Std.string(e.value2)});
+		return out;
+	}
+
+	static function captureCamera(pi:Dynamic):Dynamic
+	{
+		var follow:Dynamic = prop(pi, "camFollow");
+		var game:Dynamic = prop(pi, "camGame");
+		var hud:Dynamic = prop(pi, "camHUD");
+		return {
+			fx: follow != null ? fnum(follow.x) : 0,
+			fy: follow != null ? fnum(follow.y) : 0,
+			sx: game != null ? fnum(game.scroll.x) : 0,
+			sy: game != null ? fnum(game.scroll.y) : 0,
+			zoom: game != null ? fnum(game.zoom, 1) : 1,
+			hud: hud != null ? fnum(hud.zoom, 1) : 1,
+			def: fnum(prop(pi, "defaultCamZoom"), 1),
+			forced: prop(pi, "isCameraOnForcedPos") == true
+		};
+	}
+
+	static function captureChar(c:Dynamic):Dynamic
+	{
+		if (c == null) return null;
+		var name:String = null;
+		var frame:Int = 0;
+		try
+		{
+			var cur = c.animation.curAnim;
+			if (cur != null)
+			{
+				name = cur.name;
+				frame = cur.curFrame;
+			}
+		}
+		catch (e:Dynamic) {}
+		return {x: fnum(c.x), y: fnum(c.y), anim: name, frame: frame, hold: fnum(prop(c, "holdTimer"))};
 	}
 
 	static function pack(body:Dynamic):String
@@ -272,11 +493,10 @@ class GensSaveState
 		return body;
 	}
 
-	static function write(path:String):Bool
+	static function writeText(path:String, text:String):Bool
 	{
 		try
 		{
-			var text = pack(capture());
 			var dir = Path.directory(path);
 			if (dir != "" && !FileSystem.exists(dir)) FileSystem.createDirectory(dir);
 
@@ -305,13 +525,25 @@ class GensSaveState
 
 	static function apply(body:Dynamic):Bool
 	{
+		liveLoad = false;
 		if (!restoreProgress(body)) return false;
 
-		if (body.play != null && restorePlay(body.play))
+		if (body.play != null)
 		{
-			resume();
-			pendingMusic = null;
-			return true;
+			if (sameSong(body.play) && restoreInPlace(body.play))
+			{
+				liveLoad = true;
+				resume();
+				pendingMusic = null;
+				return true;
+			}
+
+			if (restorePlay(body.play))
+			{
+				resume();
+				pendingMusic = null;
+				return true;
+			}
 		}
 
 		var next = createState(body.stateClass);
@@ -320,6 +552,261 @@ class GensSaveState
 		musicWait = MUSIC_DELAY;
 		FlxG.switchState(next);
 		return true;
+	}
+
+	static function sameSong(p:Dynamic):Bool
+	{
+		var pi = PlayState.instance;
+		if (p == null || p.notes == null) return false;
+		if (!Std.isOfType(FlxG.state, PlayState) || pi == null || pi.startingSong || pi.isDead || PlayState.SONG == null) return false;
+
+		return Song.loadedSongName == Std.string(p.song)
+			&& Difficulty.getFilePath() == Std.string(p.diffPath)
+			&& Mods.currentModDirectory == Std.string(p.mod);
+	}
+
+	static function restoreInPlace(p:Dynamic):Bool
+	{
+		var pi:Dynamic = PlayState.instance;
+		if (pi == null) return false;
+
+		try
+		{
+			if (!restoreNotes(pi, p.notes)) return false;
+			restoreEvents(pi, p.events);
+
+			var pos:Float = fnum(p.position);
+			var music = FlxG.sound.music;
+			if (music != null)
+			{
+				music.time = fnum(p.musicTime, pos);
+				if (!music.playing) music.play();
+			}
+
+			for (name in ["vocals", "opponentVocals"])
+			{
+				var v:Dynamic = prop(pi, name);
+				if (v == null || music == null) continue;
+				try
+				{
+					v.time = music.time;
+					if (!v.playing) v.play();
+				}
+				catch (e:Dynamic) {}
+			}
+
+			Conductor.songPosition = pos;
+			applyPlayStats(PlayState.instance, p);
+			applyLive(pi, p);
+			return true;
+		}
+		catch (e:Dynamic) {}
+		return false;
+	}
+
+		static function restoreNotes(pi:Dynamic, list:Array<Dynamic>):Bool
+	{
+		var noteCls:Class<Dynamic> = Type.resolveClass("objects.Note");
+		if (noteCls == null || list == null) return false;
+
+		var fresh:Array<Dynamic> = [];
+		try
+		{
+			var created:Map<String, Dynamic> = new Map();
+			var chain:Map<String, Dynamic> = new Map();
+			var last:Dynamic = null;
+
+			for (r in list)
+			{
+				var sus:Bool = r.sus == true;
+				var mp:Bool = r.mp == true;
+				var t:Float = fnum(r.t);
+				var d:Int = Std.int(r.d);
+				var prev:Dynamic = last;
+				var parent:Dynamic = null;
+				var pk:String = Std.string(r.pk);
+
+				if (sus)
+				{
+					parent = created.get(pk);
+					if (parent == null) continue;
+					prev = chain.exists(pk) ? chain.get(pk) : parent;
+				}
+
+				var n:Dynamic = Type.createInstance(noteCls, [t, d, prev, sus]);
+				n.mustPress = mp;
+				n.sustainLength = fnum(r.len);
+				n.gfNote = r.gf == true;
+				n.noAnimation = r.na == true;
+				n.noteType = Std.string(r.type);
+				n.scrollFactor.set();
+
+				if (sus)
+				{
+					n.parent = parent;
+					parent.tail.push(n);
+					chain.set(pk, n);
+				}
+				else
+					created.set(noteKey(t, d, mp, false), n);
+
+				fresh.push(n);
+				last = n;
+			}
+		}
+		catch (e:Dynamic)
+		{
+			for (n in fresh)
+				try
+				{
+					n.destroy();
+				}
+				catch (e2:Dynamic) {}
+			return false;
+		}
+
+		var group:Dynamic = prop(pi, "notes");
+		if (group != null)
+		{
+			var mem:Array<Dynamic> = group.members;
+			if (mem != null)
+				for (n in mem.copy())
+					if (n != null)
+					{
+						n.kill();
+						group.remove(n, true);
+						n.destroy();
+					}
+			group.clear();
+		}
+
+		var un:Array<Dynamic> = prop(pi, "unspawnNotes");
+		if (un == null) return false;
+		for (n in un.copy())
+			if (n != null)
+				try
+				{
+					n.kill();
+					n.destroy();
+				}
+				catch (e:Dynamic) {}
+		un.splice(0, un.length);
+		for (n in fresh) un.push(n);
+
+		if (prop(pi, "unspawnNotesIndex") != null) put(pi, "unspawnNotesIndex", 0);
+		return true;
+	}
+
+	static function restoreEvents(pi:Dynamic, list:Array<Dynamic>):Void
+	{
+		if (list == null) return;
+		var ev:Array<Dynamic> = prop(pi, "eventNotes");
+		if (ev == null) return;
+
+		ev.splice(0, ev.length);
+		for (e in list)
+			ev.push({strumTime: fnum(e.t), event: Std.string(e.e), value1: Std.string(e.v1), value2: Std.string(e.v2)});
+	}
+
+		static function applyLive(pi:Dynamic, p:Dynamic):Void
+	{
+		if (pi == null || p == null) return;
+
+		try
+		{
+			var c:Dynamic = p.cam;
+			if (c != null)
+			{
+				var follow:Dynamic = prop(pi, "camFollow");
+				if (follow != null)
+				{
+					follow.x = fnum(c.fx);
+					follow.y = fnum(c.fy);
+				}
+
+				var game:Dynamic = prop(pi, "camGame");
+				if (game != null)
+				{
+					game.scroll.x = fnum(c.sx);
+					game.scroll.y = fnum(c.sy);
+					game.zoom = fnum(c.zoom, 1);
+				}
+
+				var hud:Dynamic = prop(pi, "camHUD");
+				if (hud != null) hud.zoom = fnum(c.hud, 1);
+
+				put(pi, "defaultCamZoom", fnum(c.def, 1));
+				put(pi, "isCameraOnForcedPos", c.forced == true);
+			}
+		}
+		catch (e:Dynamic) {}
+
+		var chars:Dynamic = p.chars;
+		if (chars != null)
+		{
+			applyChar(prop(pi, "boyfriend"), chars.bf);
+			applyChar(prop(pi, "dad"), chars.dad);
+			applyChar(prop(pi, "gf"), chars.gf);
+		}
+
+		for (name in ["playerStrums", "opponentStrums"])
+		{
+			var g:Dynamic = prop(pi, name);
+			if (g == null) continue;
+			try
+			{
+				var mem:Array<Dynamic> = g.members;
+				if (mem != null)
+					for (s in mem)
+						if (s != null)
+						{
+							call(s, "playAnim", ["static", true]);
+							put(s, "resetAnim", 0);
+						}
+			}
+			catch (e:Dynamic) {}
+		}
+	}
+
+	static function applyChar(c:Dynamic, s:Dynamic):Void
+	{
+		if (c == null || s == null) return;
+		try
+		{
+			c.x = fnum(s.x);
+			c.y = fnum(s.y);
+			put(c, "holdTimer", fnum(s.hold));
+			if (s.anim != null)
+			{
+				call(c, "playAnim", [Std.string(s.anim), true]);
+				var cur = c.animation.curAnim;
+				if (cur != null) cur.curFrame = Std.int(s.frame);
+			}
+		}
+		catch (e:Dynamic) {}
+	}
+
+	static function tickRewind():Void
+	{
+		if (!rewindEnabled || busy || pendingMusic != null) return;
+
+		var pi = PlayState.instance;
+		if (!Std.isOfType(FlxG.state, PlayState) || pi == null || pi.startingSong || pi.paused || pi.isDead || pi.endingSong)
+		{
+			rewindTick = 0;
+			return;
+		}
+
+		if (++rewindTick < REWIND_EVERY) return;
+		rewindTick = 0;
+
+		var play:Dynamic = capturePlay();
+		if (play == null) return;
+
+		if (rewindBuffer.length > 0 && Std.string(rewindBuffer[0].song) != Std.string(play.song)) rewindBuffer = [];
+
+		rewindBuffer.push(play);
+		if (rewindBuffer.length > REWIND_MAX) rewindBuffer.shift();
 	}
 
 	static function restoreProgress(body:Dynamic):Bool
@@ -377,7 +864,7 @@ class GensSaveState
 		return new Sonic3TitleStateV2();
 	}
 
-	static function restorePlay(p:Dynamic):Bool
+		static function restorePlay(p:Dynamic):Bool
 	{
 		try
 		{
@@ -403,6 +890,7 @@ class GensSaveState
 			previousPlay = PlayState.instance;
 			pendingPlay = p;
 			playWait = PLAY_TIMEOUT;
+			clearRewind();
 
 			if (FlxG.sound.music != null) FlxG.sound.music.stop();
 			LoadingState.prepareToSong();

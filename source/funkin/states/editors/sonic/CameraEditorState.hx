@@ -36,6 +36,100 @@ typedef CamSection =
 	var end:Float;
 	var mustHit:Bool;
 	var gf:Bool;
+	var bpm:Float;
+	var alt:Bool;
+}
+
+/** A note straight from the chart (time in seconds, len in milliseconds). */
+typedef RawNote =
+{
+	var t:Float;
+	var lane:Int;
+	var len:Float;
+	var ntype:String;
+	var sec:Int;
+}
+
+/** A note on the timeline's note lane. who: 0 = BF, 1 = DAD, 2 = GF. len in seconds. */
+typedef NoteMark =
+{
+	var t:Float;
+	var who:Int;
+	var len:Float;
+}
+
+/** One animation trigger for a character: plays `anim` from `t` until `end`, then the character goes back to idle. */
+typedef NoteEv =
+{
+	var t:Float;
+	var who:Int;
+	var anim:String;
+	var end:Float;
+	var tick:Bool;
+}
+
+typedef CharAnim =
+{
+	var name:String;
+	var fps:Float;
+	var loop:Bool;
+	var ox:Float;
+	var oy:Float;
+	var frames:Int;
+}
+
+typedef CharRt =
+{
+	var key:String;
+	var spr:FlxSprite;
+	var anims:Map<String, CharAnim>;
+	var singDur:Float;
+	var danceIdle:Bool;
+	var first:String;
+	var evs:Array<NoteEv>;
+	var curName:String;
+	var curFrame:Int;
+}
+
+typedef CharPose =
+{
+	var name:String;
+	var frame:Int;
+}
+
+/** setObjectOrder(tag, getObjectOrder(group) + delta) found in a stage script. */
+typedef LayerOp =
+{
+	var tag:String;
+	var group:String;
+	var delta:Int;
+}
+
+/** kind: 0 = sprite created, 1 = addLuaSprite, 2 = setObjectOrder. */
+typedef LuaEv =
+{
+	var pos:Int;
+	var kind:Int;
+	var tag:String;
+	var front:Bool;
+	var group:String;
+	var delta:Int;
+	var image:String;
+	var x:Float;
+	var y:Float;
+}
+
+/** A Lua helper like createAnimatedStageSprite(...) that wraps makeLuaSprite + addLuaSprite. Fields hold raw Lua expressions. */
+typedef LuaWrapper =
+{
+	var name:String;
+	var params:Array<String>;
+	var tag:String;
+	var image:String;
+	var x:String;
+	var y:String;
+	var add:Bool;
+	var front:String;
 }
 
 typedef CamMenuItem =
@@ -64,11 +158,13 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	static inline var RULER_H:Int = 22;
 	static inline var SEC_Y:Int = 22;
 	static inline var SEC_H:Int = 20;
-	static inline var KEY_Y:Int = 44;
+	static inline var NOTE_Y:Int = 44;
+	static inline var NOTE_H:Int = 24;
+	static inline var KEY_Y:Int = 70;
 	static inline var KEY_H:Int = 34;
-	static inline var CURVE_Y:Int = 80;
+	static inline var CURVE_Y:Int = 106;
 	static inline var CURVE_H:Int = 38;
-	static inline var TL_H:Int = 232;
+	static inline var TL_H:Int = 258;
 
 	static inline var MENU_W:Int = 80;
 	static inline var DROP_W:Int = 270;
@@ -79,6 +175,10 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	];
 	static final FOCUS:Array<String> = ['free', 'bf', 'dad', 'gf'];
 	static final LANES:Array<String> = ['Cam X', 'Cam Y', 'Zoom', 'Angle'];
+	static final NOTE_COL:Array<Int> = [0xFF00C8FF, 0xFFFF4060, 0xFFFFD800];
+	static final NOTE_DIM:Array<Int> = [0xFF006A88, 0xFF8A2036, 0xFF8A7500];
+	static final SING_DIRS:Array<String> = ['LEFT', 'DOWN', 'UP', 'RIGHT'];
+	static final CHAR_KEYS:Array<String> = ['BF', 'DAD', 'GF'];
 
 
 	static inline var NO_CHART_TEXT:String = 'No chart loaded.\nUse "Open Chart..." to load a Psych .json chart.';
@@ -95,6 +195,13 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var fallbackLabel:Map<String, FlxText> = new Map();
 	var stageObjs:Array<FlxSprite> = [];
 	var realChars:Array<FlxSprite> = [];
+	var charRt:Map<String, CharRt> = new Map();
+	var luaTags:Map<String, FlxSprite> = new Map();
+	var luaConsts:Map<String, String> = new Map();
+	var rawNotes:Array<RawNote> = [];
+	var noteMarks:Array<NoteMark> = [];
+	var charAnims:Bool = true;
+	var snapBeats:Bool = false;
 
 	var keys:Array<CamKey> = [];
 	var sel:Int = -1;
@@ -292,6 +399,22 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		charGroups.set(name, grp);
 		fallbackBox.set(name, box);
 		fallbackLabel.set(name, label);
+		charRt.set(name, newRt(name));
+	}
+
+	function newRt(key:String):CharRt
+	{
+		return {
+			key: key,
+			spr: null,
+			anims: new Map(),
+			singDur: 4,
+			danceIdle: false,
+			first: 'idle',
+			evs: [],
+			curName: null,
+			curFrame: -1
+		};
 	}
 
 	function placeFallback(name:String, pos:Array<Float>)
@@ -325,6 +448,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			c.destroy();
 		}
 		realChars = [];
+		luaTags = new Map();
 
 		bfPos = [880, 400];
 		dadPos = [360, 400];
@@ -332,8 +456,11 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		for (n in ['GF', 'DAD', 'BF'])
 		{
 			fallbackBox.get(n).visible = true;
+			fallbackBox.get(n).alpha = 0.85;
 			fallbackLabel.get(n).visible = true;
+			fallbackLabel.get(n).text = n;
 			charGroups.get(n).visible = true;
+			charRt.set(n, newRt(n));
 		}
 		placeFallback('GF', gfPos);
 		placeFallback('DAD', dadPos);
@@ -391,7 +518,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		return [nz(v[0], def[0]), nz(v[1], def[1])];
 	}
 
-	function loadCharSprite(root:String, name:String, base:Array<Float>, isPlayer:Bool):FlxSprite
+	function loadCharSprite(root:String, name:String, base:Array<Float>, isPlayer:Bool, rt:CharRt):FlxSprite
 	{
 		#if sys
 		if (name == null || name == '-') return null;
@@ -402,28 +529,53 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			var j:Dynamic = Json.parse(File.getContent(jp));
 			var spr:FlxSprite = makeStageSprite(root, Std.string(j.image), 0, 0);
 			if (spr == null) return null;
+			rt.spr = spr;
 
 			var sc:Float = nz(j.scale, 1);
 			spr.scale.set(sc, sc);
 			spr.updateHitbox();
+			rt.singDur = nz(j.sing_duration, 4);
 
+			// Register every animation of the character so the chart notes can drive them.
 			var anims:Array<Dynamic> = j.animations == null ? [] : j.animations;
-			var first:Dynamic = null;
+			var gotFirst:Bool = false;
 			for (a in anims)
-				if (a.anim == 'idle' || a.anim == 'danceLeft')
-				{
-					first = a;
-					break;
-				}
-			if (first == null && anims.length > 0) first = anims[0];
-			if (first != null)
 			{
-				spr.animation.addByPrefix('pose', Std.string(first.name), 24, false);
-				spr.animation.play('pose', true);
-				spr.animation.pause();
-				var off:Array<Dynamic> = first.offsets;
-				if (off != null && off.length >= 2) spr.offset.set(nz(off[0], 0), nz(off[1], 0));
+				if (a.anim == null || a.name == null) continue;
+				var an:String = Std.string(a.anim);
+				var pre:String = Std.string(a.name);
+				var fps:Float = nz(a.fps, 24);
+				var lp:Bool = a.loop == true;
+				var idx:Array<Dynamic> = a.indices;
+				if (idx != null && idx.length > 0)
+				{
+					var ids:Array<Int> = [];
+					for (v in idx)
+						ids.push(Std.int(nz(v, 0)));
+					spr.animation.addByIndices(an, pre, ids, '', fps, lp);
+				}
+				else
+					spr.animation.addByPrefix(an, pre, fps, lp);
+
+				var fa = spr.animation.getByName(an);
+				if (fa == null || fa.numFrames <= 0) continue;
+				var off:Array<Dynamic> = a.offsets;
+				rt.anims.set(an, {
+					name: an,
+					fps: fps,
+					loop: lp,
+					ox: off != null && off.length >= 2 ? nz(off[0], 0) : 0,
+					oy: off != null && off.length >= 2 ? nz(off[1], 0) : 0,
+					frames: fa.numFrames
+				});
+				if (!gotFirst)
+				{
+					rt.first = an;
+					gotFirst = true;
+				}
 			}
+			rt.danceIdle = rt.anims.exists('danceLeft') && rt.anims.exists('danceRight');
+			setPose(rt, restName(rt), 0);
 
 			var flip:Bool = j.flip_x == true;
 			spr.flipX = isPlayer ? !flip : flip;
@@ -434,7 +586,10 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			spr.setPosition(base[0] + ox, base[1] + oy);
 			return spr;
 		}
-		catch (e:Dynamic) {}
+		catch (e:Dynamic)
+		{
+			rt.spr = null;
+		}
 		#end
 		return null;
 	}
@@ -443,6 +598,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	{
 		var box:FlxSprite = fallbackBox.get(name);
 		var label:FlxText = fallbackLabel.get(name);
+		charRt.get(name).spr = spr;
 		if (spr != null)
 		{
 			box.visible = false;
@@ -500,7 +656,185 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		}
 	}
 
-	function parseStageLua(root:String, lua:String, back:Array<FlxBasic>, front:Array<FlxBasic>):Int
+	function stripLuaComments(s:String):String
+	{
+		var out:StringBuf = new StringBuf();
+		var i:Int = 0;
+		var q:String = '';
+		while (i < s.length)
+		{
+			var c:String = s.charAt(i);
+			if (q != '')
+			{
+				out.add(c);
+				if (c == '\\' && i + 1 < s.length)
+				{
+					out.add(s.charAt(i + 1));
+					i++;
+				}
+				else if (c == q) q = '';
+				i++;
+				continue;
+			}
+			if (c == "'" || c == '"')
+			{
+				q = c;
+				out.add(c);
+				i++;
+				continue;
+			}
+			if (c == '-' && s.charAt(i + 1) == '-')
+			{
+				if (s.substr(i + 2, 2) == '[[')
+				{
+					var e:Int = s.indexOf(']]', i + 4);
+					i = e < 0 ? s.length : e + 2;
+				}
+				else
+				{
+					while (i < s.length && s.charAt(i) != '\n')
+						i++;
+				}
+				continue;
+			}
+			out.add(c);
+			i++;
+		}
+		return out.toString();
+	}
+
+	/** Splits the arguments of a Lua call. `start` is the index right after the opening parenthesis. */
+	function splitArgs(text:String, start:Int):Array<String>
+	{
+		var out:Array<String> = [];
+		var depth:Int = 0;
+		var q:String = '';
+		var cur:StringBuf = new StringBuf();
+		var i:Int = start;
+		while (i < text.length)
+		{
+			var c:String = text.charAt(i);
+			if (q != '')
+			{
+				cur.add(c);
+				if (c == q) q = '';
+			}
+			else if (c == "'" || c == '"')
+			{
+				q = c;
+				cur.add(c);
+			}
+			else if (c == '(' || c == '{' || c == '[')
+			{
+				depth++;
+				cur.add(c);
+			}
+			else if (c == ')' || c == '}' || c == ']')
+			{
+				if (depth == 0)
+				{
+					var last:String = StringTools.trim(cur.toString());
+					if (last != '' || out.length > 0) out.push(last);
+					return out;
+				}
+				depth--;
+				cur.add(c);
+			}
+			else if (c == ',' && depth == 0)
+			{
+				out.push(StringTools.trim(cur.toString()));
+				cur = new StringBuf();
+			}
+			else
+				cur.add(c);
+			i++;
+		}
+		return out;
+	}
+
+	function isQuoted(s:String):Bool
+	{
+		var e:String = StringTools.trim(s);
+		return e.length >= 2 && (e.charAt(0) == "'" || e.charAt(0) == '"') && e.charAt(e.length - 1) == e.charAt(0);
+	}
+
+	/** Resolves a Lua expression to text: wrapper parameters first (env), then `local x = literal` constants. */
+	function strVal(expr:String, env:Map<String, String>):String
+	{
+		var e:String = StringTools.trim(expr);
+		if (env != null && env.exists(e)) return strVal(env.get(e), null);
+		if (luaConsts.exists(e)) return strVal(luaConsts.get(e), null);
+		if (isQuoted(e)) return e.substr(1, e.length - 2);
+		return e;
+	}
+
+	function numVal(expr:String, env:Map<String, String>, def:Float):Float
+		return nz(strVal(expr, env), def);
+
+	function boolVal(expr:String, env:Map<String, String>):Bool
+	{
+		var e:String = StringTools.trim(expr);
+		var eq:EReg = ~/^(\w+)\s*==\s*true$/;
+		if (eq.match(e)) return strVal(eq.matched(1), env) == 'true';
+		var ne:EReg = ~/^(\w+)\s*~=\s*false$/;
+		if (ne.match(e)) return strVal(ne.matched(1), env) != 'false';
+		return strVal(e, env) == 'true';
+	}
+
+	function layerRef(name:String):FlxBasic
+	{
+		switch (name)
+		{
+			case 'dadGroup', 'dad':
+				return charGroups.get('DAD');
+			case 'boyfriendGroup', 'boyfriend':
+				return charGroups.get('BF');
+			case 'gfGroup', 'gf':
+				return charGroups.get('GF');
+			default:
+				return luaTags.get(name);
+		}
+	}
+
+	function layerName(o:FlxBasic):String
+	{
+		for (k in charGroups.keys())
+			if (charGroups.get(k) == o) return k;
+		for (k in luaTags.keys())
+			if (luaTags.get(k) == o) return k;
+		return '?';
+	}
+
+	function layerReport(mem:Array<FlxBasic>, fg:Array<FlxBasic>):String
+	{
+		var s:String = 'Layers: ' + [for (o in mem) layerName(o)].join(' > ');
+		if (fg.length > 0) s += '\nFront: ' + [for (o in fg) layerName(o)].join(' > ');
+		return s;
+	}
+
+	function mkEv(pos:Int, kind:Int, tag:String):LuaEv
+	{
+		return {
+			pos: pos,
+			kind: kind,
+			tag: tag,
+			front: false,
+			group: '',
+			delta: 0,
+			image: '',
+			x: 0,
+			y: 0
+		};
+	}
+
+	/**
+	 * Reads a stage script the way Psych would lay it out.
+	 * - back / front: sprites added with addLuaSprite(tag, false / true), in call order. Helper functions such as
+	 *   createAnimatedStageSprite(tag, image, x, y, ..., front) are analysed and their `front` argument is resolved per call.
+	 * - ops: setObjectOrder(tag, getObjectOrder(group) + n) calls, applied later by loadStage.
+	 * `local name = literal` constants (e.g. fireDefaultY) are substituted into positions.
+	 */
+	function parseStageLua(root:String, lua:String, back:Array<FlxBasic>, front:Array<FlxBasic>, ops:Array<LayerOp>):Int
 	{
 		var cut:Int = lua.length;
 		var from:Int = Std.int(Math.max(0, lua.indexOf('function onCreate')));
@@ -512,20 +846,148 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			var i:Int = lua.indexOf(m, from);
 			if (i >= 0 && i < cut) cut = i;
 		}
-		var text:String = lua.substr(0, cut);
+		var text:String = stripLuaComments(lua.substr(0, cut).split('\r').join(''));
+
+		luaConsts = new Map();
+		eachMatch(new EReg("^[ \\t]*(?:local[ \\t]+)?(\\w+)[ \\t]*=[ \\t]*(-?[0-9.]+|'[^']*'|\"[^\"]*\"|true|false)[ \\t]*$", 'm'), text,
+			function(r:EReg) luaConsts.set(r.matched(1), r.matched(2)));
+
+		// Helper functions that wrap makeLuaSprite / addLuaSprite.
+		var wrappers:Map<String, LuaWrapper> = new Map();
+		eachMatch(new EReg("function[ \\t]+(\\w+)[ \\t]*\\(([^)]*)\\)", ''), text, function(r:EReg)
+		{
+			var fname:String = r.matched(1);
+			if (~/^on[A-Z]/.match(fname)) return;
+			var params:Array<String> = [for (p in r.matched(2).split(',')) StringTools.trim(p)];
+			var mp = r.matchedPos();
+			var bodyStart:Int = mp.pos + mp.len;
+			var bodyEnd:Int = text.indexOf('\nend', bodyStart);
+			if (bodyEnd < 0) bodyEnd = text.length;
+			var body:String = text.substring(bodyStart, bodyEnd);
+
+			var kwA:String = 'makeAnimatedLuaSprite(';
+			var kwB:String = 'makeLuaSprite(';
+			var ia:Int = body.indexOf(kwA);
+			var ib:Int = body.indexOf(kwB);
+			var mk:Array<String> = null;
+			if (ia >= 0 && (ib < 0 || ia < ib)) mk = splitArgs(body, ia + kwA.length);
+			else if (ib >= 0) mk = splitArgs(body, ib + kwB.length);
+			if (mk == null || mk.length < 2) return;
+
+			var kwC:String = 'addLuaSprite(';
+			var ic:Int = body.indexOf(kwC);
+			var ad:Array<String> = ic >= 0 ? splitArgs(body, ic + kwC.length) : null;
+			wrappers.set(fname, {
+				name: fname,
+				params: params,
+				tag: mk[0],
+				image: mk[1],
+				x: mk.length > 2 ? mk[2] : '0',
+				y: mk.length > 3 ? mk[3] : '0',
+				add: ad != null,
+				front: ad != null && ad.length > 1 ? ad[1] : 'false'
+			});
+		});
+
+		var evs:Array<LuaEv> = [];
+
+		// Direct makeLuaSprite / makeAnimatedLuaSprite('tag', 'image', x, y)
+		eachMatch(new EReg("\\bmake(?:Animated)?LuaSprite\\(", ''), text, function(r:EReg)
+		{
+			var mp = r.matchedPos();
+			var a:Array<String> = splitArgs(text, mp.pos + mp.len);
+			if (a.length < 2 || !isQuoted(a[0])) return;
+			var e:LuaEv = mkEv(mp.pos, 0, strVal(a[0], null));
+			e.image = strVal(a[1], null);
+			e.x = a.length > 2 ? numVal(a[2], null, 0) : 0;
+			e.y = a.length > 3 ? numVal(a[3], null, 0) : 0;
+			evs.push(e);
+		});
+
+		// Calls to the wrappers: resolve each argument per call (this is what decides the layer at runtime).
+		for (w in wrappers)
+		{
+			eachMatch(new EReg("\\b" + w.name + "[ \\t]*\\(", ''), text, function(r:EReg)
+			{
+				var mp = r.matchedPos();
+				var pre:String = text.substr(Std.int(Math.max(0, mp.pos - 12)), Std.int(Math.min(12, mp.pos)));
+				if (StringTools.endsWith(StringTools.rtrim(pre), 'function')) return;
+				var a:Array<String> = splitArgs(text, mp.pos + mp.len);
+				var env:Map<String, String> = new Map();
+				for (i in 0...w.params.length)
+					if (i < a.length) env.set(w.params[i], a[i]);
+				var tag:String = strVal(w.tag, env);
+				var e:LuaEv = mkEv(mp.pos, 0, tag);
+				e.image = strVal(w.image, env);
+				e.x = numVal(w.x, env, 0);
+				e.y = numVal(w.y, env, 0);
+				evs.push(e);
+				if (w.add)
+				{
+					var e2:LuaEv = mkEv(mp.pos + 1, 1, tag);
+					e2.front = boolVal(w.front, env);
+					evs.push(e2);
+				}
+			});
+		}
+
+		// Last resort for scripts with their own helpers we could not analyse: ('tag', 'image', x, y)
+		eachMatch(new EReg("\\(\\s*['\"]([^'\"]+)['\"]\\s*,\\s*['\"]([^'\"]+)['\"]\\s*,\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)", ''), text, function(r:EReg)
+		{
+			var e:LuaEv = mkEv(r.matchedPos().pos, 0, r.matched(1));
+			e.image = r.matched(2);
+			e.x = nz(r.matched(3), 0);
+			e.y = nz(r.matched(4), 0);
+			evs.push(e);
+		});
+
+		// addLuaSprite('tag', front)
+		eachMatch(new EReg("\\baddLuaSprite\\(", ''), text, function(r:EReg)
+		{
+			var mp = r.matchedPos();
+			var a:Array<String> = splitArgs(text, mp.pos + mp.len);
+			if (a.length < 1 || !isQuoted(a[0])) return;
+			var e:LuaEv = mkEv(mp.pos, 1, strVal(a[0], null));
+			e.front = a.length > 1 && boolVal(a[1], null);
+			evs.push(e);
+		});
+
+		// setObjectOrder('tag', getObjectOrder('group') - 1)
+		eachMatch(new EReg("setObjectOrder\\(\\s*['\"]([^'\"]+)['\"]\\s*,\\s*getObjectOrder\\(\\s*['\"]([^'\"]+)['\"]\\s*\\)\\s*(?:([+-])\\s*([0-9]+))?", ''),
+			text, function(r:EReg)
+		{
+			var e:LuaEv = mkEv(r.matchedPos().pos, 2, r.matched(1));
+			e.group = r.matched(2);
+			var n:Int = 0;
+			if (r.matched(4) != null) n = Std.parseInt(r.matched(4));
+			e.delta = r.matched(3) == '-' ? -n : n;
+			evs.push(e);
+		});
+
+		evs.sort(function(a:LuaEv, b:LuaEv):Int return a.pos - b.pos);
 
 		var sprites:Map<String, FlxSprite> = new Map();
 		var order:Array<String> = [];
-
-		eachMatch(new EReg("\\(\\s*['\"]([^'\"]+)['\"]\\s*,\\s*['\"]([^'\"]+)['\"]\\s*,\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)", ''), text, function(r:EReg)
+		var added:Array<String> = [];
+		var addedFront:Map<String, Bool> = new Map();
+		for (e in evs)
 		{
-			var tag:String = r.matched(1);
-			if (sprites.exists(tag)) return;
-			var spr:FlxSprite = makeStageSprite(root, r.matched(2), nz(r.matched(3), 0), nz(r.matched(4), 0));
-			if (spr == null) return;
-			sprites.set(tag, spr);
-			order.push(tag);
-		});
+			switch (e.kind)
+			{
+				case 0:
+					if (sprites.exists(e.tag)) continue;
+					var spr:FlxSprite = makeStageSprite(root, e.image, e.x, e.y);
+					if (spr == null) continue;
+					sprites.set(e.tag, spr);
+					order.push(e.tag);
+				case 1:
+					if (!sprites.exists(e.tag) || addedFront.exists(e.tag)) continue;
+					addedFront.set(e.tag, e.front);
+					added.push(e.tag);
+				default:
+					ops.push({tag: e.tag, group: e.group, delta: e.delta});
+			}
+		}
 
 		eachMatch(new EReg("setScrollFactor\\(\\s*['\"]([^'\"]+)['\"]\\s*,\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)", ''), text, function(r:EReg)
 		{
@@ -555,16 +1017,26 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			if (s != null) s.flipX = true;
 		});
 
-		var frontTags:Map<String, Bool> = new Map();
-		eachMatch(new EReg("addLuaSprite\\(\\s*['\"]([^'\"]+)['\"]\\s*,\\s*true", ''), text, function(r:EReg) frontTags.set(r.matched(1), true));
-
 		for (tag in order)
 		{
 			var s:FlxSprite = sprites.get(tag);
 			stageObjs.push(s);
-			if (frontTags.exists(tag)) front.push(s);
-			else back.push(s);
+			luaTags.set(tag, s);
 		}
+
+		// Sprites added with addLuaSprite keep their call order. Back ones go behind the characters, front ones above.
+		var placed:Map<String, Bool> = new Map();
+		for (tag in added)
+		{
+			var s:FlxSprite = sprites.get(tag);
+			if (addedFront.get(tag)) front.push(s);
+			else back.push(s);
+			placed.set(tag, true);
+		}
+		// Created but never added by a call we could read: assume the back.
+		for (tag in order)
+			if (!placed.exists(tag)) back.push(sprites.get(tag));
+
 		return order.length;
 	}
 
@@ -593,15 +1065,16 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		var gfBase:Array<Float> = readPair(data, 'girlfriend', [400, 130]);
 		stageZoom = data != null && data.defaultZoom != null ? nz(data.defaultZoom, 0.9) : 0.9;
 
-		applyChar('GF', loadCharSprite(root, gf, gfBase, false), gfBase);
-		applyChar('DAD', loadCharSprite(root, p2, dadBase, false), dadBase);
-		applyChar('BF', loadCharSprite(root, p1, bfBase, true), bfBase);
+		applyChar('GF', loadCharSprite(root, gf, gfBase, false, charRt.get('GF')), gfBase);
+		applyChar('DAD', loadCharSprite(root, p2, dadBase, false, charRt.get('DAD')), dadBase);
+		applyChar('BF', loadCharSprite(root, p1, bfBase, true, charRt.get('BF')), bfBase);
 		if (data != null && data.hide_girlfriend == true) charGroups.get('GF').visible = false;
 
 		var back:Array<FlxBasic> = [];
 		var front:Array<FlxBasic> = [];
+		var ops:Array<LayerOp> = [];
 		var count:Int = 0;
-		if (luaText != null) count += parseStageLua(root, luaText, back, front);
+		if (luaText != null) count += parseStageLua(root, luaText, back, front, ops);
 
 		var mid:Array<FlxBasic> = [];
 		var placed:Map<String, Bool> = new Map();
@@ -622,6 +1095,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 					if (s != null)
 					{
 						mid.push(s);
+						luaTags.set('obj' + count, s);
 						count++;
 					}
 				}
@@ -629,13 +1103,31 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		for (n in ['GF', 'DAD', 'BF'])
 			if (!placed.exists(n)) mid.push(charGroups.get(n));
 
+		// Psych layout: back sprites + character groups live in the state's member list, front sprites in foregroundGroup.
+		var mem:Array<FlxBasic> = back.concat(mid);
+		// setObjectOrder(tag, getObjectOrder(group) + n): the position is read before the sprite is moved.
+		for (op in ops)
+		{
+			var obj:FlxBasic = luaTags.get(op.tag);
+			var ref:FlxBasic = layerRef(op.group);
+			if (obj == null || ref == null) continue;
+			var gi:Int = mem.indexOf(ref);
+			if (gi < 0) continue;
+			var at:Int = Std.int(Math.max(0, Math.min(mem.length, gi + op.delta)));
+			mem.remove(obj);
+			front.remove(obj);
+			at = Std.int(Math.min(at, mem.length));
+			mem.insert(at, obj);
+		}
+
 		worldLayer.clear();
-		for (o in back.concat(mid).concat(front))
+		for (o in mem.concat(front))
 			worldLayer.add(o);
 		worldGrid.visible = count == 0;
 
 		defView = {x: (bfPos[0] + dadPos[0]) / 2, y: (bfPos[1] + dadPos[1]) / 2, zoom: stageZoom, angle: 0};
-		return 'Stage "' + stageId + '": ' + count + ' objects, zoom ' + stageZoom + (realChars.length < 3 ? '\nCharacters shown as boxes: ' + (3 - realChars.length) : '');
+		return 'Stage "' + stageId + '": ' + count + ' objects, zoom ' + stageZoom + (realChars.length < 3 ? '\nCharacters shown as boxes: ' + (3 - realChars.length) : '')
+			+ '\n' + layerReport(mem, front);
 		#end
 		return 'Stage files: not supported on this platform';
 	}
@@ -663,6 +1155,245 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		}
 		catch (e:Dynamic) {}
 		#end
+	}
+
+	// ---- Character animations driven by the chart ----
+
+	function hasAnim(rt:CharRt, n:String):Bool
+		return rt.spr == null || rt.anims.exists(n);
+
+	function restName(rt:CharRt):String
+	{
+		if (rt.danceIdle) return 'danceRight';
+		if (rt.anims.exists('idle')) return 'idle';
+		return rt.first;
+	}
+
+	function setPose(rt:CharRt, name:String, frame:Int)
+	{
+		if (rt.spr == null) return;
+		var a:CharAnim = rt.anims.get(name);
+		if (a == null) return;
+		var f:Int = Std.int(Math.max(0, Math.min(frame, a.frames - 1)));
+		if (rt.curName == name && rt.curFrame == f) return;
+		rt.curName = name;
+		rt.curFrame = f;
+		rt.spr.animation.play(name, true, false, f);
+		rt.spr.animation.pause();
+		rt.spr.offset.set(a.ox, a.oy);
+	}
+
+	function animFrame(a:CharAnim, dt:Float):Int
+	{
+		if (a.frames <= 1) return 0;
+		var f:Int = Std.int(Math.max(0, dt) * a.fps);
+		if (a.loop) return f % a.frames;
+		return Std.int(Math.min(f, a.frames - 1));
+	}
+
+	function beatIdxAt(t:Float):Int
+	{
+		var lo:Int = 0;
+		var hi:Int = beats.length - 1;
+		var res:Int = -1;
+		while (lo <= hi)
+		{
+			var mid:Int = (lo + hi) >> 1;
+			if (beats[mid] <= t)
+			{
+				res = mid;
+				lo = mid + 1;
+			}
+			else
+				hi = mid - 1;
+		}
+		return res;
+	}
+
+	function lastEvIdx(evs:Array<NoteEv>, t:Float):Int
+	{
+		var lo:Int = 0;
+		var hi:Int = evs.length - 1;
+		var res:Int = -1;
+		while (lo <= hi)
+		{
+			var mid:Int = (lo + hi) >> 1;
+			if (evs[mid].t <= t)
+			{
+				res = mid;
+				lo = mid + 1;
+			}
+			else
+				hi = mid - 1;
+		}
+		return res;
+	}
+
+	/** Which animation (and frame) a character shows at song time t. Stateless, so seeking and scrubbing work. */
+	function charPose(rt:CharRt, t:Float):CharPose
+	{
+		if (!charAnims) return {name: restName(rt), frame: 0};
+
+		var from:Float = -1;
+		var ei:Int = lastEvIdx(rt.evs, t);
+		if (ei >= 0)
+		{
+			var e:NoteEv = rt.evs[ei];
+			if (t < e.end)
+			{
+				var sa:CharAnim = rt.anims.get(e.anim);
+				return {name: e.anim, frame: sa == null ? 0 : animFrame(sa, t - e.t)};
+			}
+			from = e.end;
+		}
+
+		// Back to idle: at the end of the hold, then again on every dance beat (every 2 beats, every beat for danceLeft/danceRight).
+		var de:Int = rt.danceIdle ? 1 : 2;
+		var trig:Float = from;
+		var tIdx:Int = from >= 0 ? Std.int(Math.max(0, beatIdxAt(from))) : 0;
+		var bi:Int = beatIdxAt(t);
+		if (bi >= 0)
+		{
+			var eb:Int = bi - (bi % de);
+			if (beats[eb] >= trig)
+			{
+				trig = beats[eb];
+				tIdx = eb;
+			}
+		}
+		if (trig < 0) trig = 0;
+
+		var name:String = rt.danceIdle ? ((Std.int(tIdx / de) % 2 == 0) ? 'danceRight' : 'danceLeft') : restName(rt);
+		var ia:CharAnim = rt.anims.get(name);
+		return {name: name, frame: ia == null ? 0 : animFrame(ia, t - trig)};
+	}
+
+	/**
+	 * Turns the chart notes into animation events. Same rules as PlayState:
+	 * lane < 4 belongs to the mustHit side, gfSection notes on lane < 4 and "GF Sing" notes go to GF,
+	 * "No Animation" notes are skipped, "Hey!" plays `hey`, "Alt Animation" / altAnim sections add the -alt suffix.
+	 * Sustains restart the sing animation every step, and the character holds for singDuration steps after the note ends.
+	 */
+	function buildCharEvents()
+	{
+		for (n in CHAR_KEYS)
+			charRt.get(n).evs = [];
+		noteMarks = [];
+
+		for (r in rawNotes)
+		{
+			var s:CamSection = sections[r.sec];
+			var hit:Bool = r.lane < 4 ? s.mustHit : !s.mustHit;
+			var gfNote:Bool = (s.gf && r.lane < 4) || r.ntype == 'GF Sing';
+			var who:Int = gfNote ? 2 : (hit ? 0 : 1);
+			noteMarks.push({t: r.t, who: who, len: r.len / 1000});
+			if (r.ntype == 'No Animation') continue;
+
+			var rt:CharRt = charRt.get(CHAR_KEYS[who]);
+			var step:Float = 60 / Math.max(1, s.bpm) / 4;
+			if (r.ntype == 'Hey!')
+			{
+				if (hasAnim(rt, 'hey')) rt.evs.push({t: r.t, who: who, anim: 'hey', end: r.t + 0.6, tick: false});
+				continue;
+			}
+
+			var base:String = 'sing' + SING_DIRS[r.lane % 4];
+			var an:String = base;
+			if (r.ntype == 'Alt Animation' || (s.alt && !hit)) an = base + '-alt';
+			if (!hasAnim(rt, an)) an = base;
+			if (!hasAnim(rt, an)) continue;
+
+			var lenSec:Float = Math.max(0, r.len) / 1000;
+			var end:Float = r.t + lenSec + step * 1.1 * rt.singDur;
+			rt.evs.push({t: r.t, who: who, anim: an, end: end, tick: false});
+			var k:Int = 1;
+			while (k * step < lenSec && k < 64)
+			{
+				rt.evs.push({t: r.t + k * step, who: who, anim: an, end: end, tick: true});
+				k++;
+			}
+		}
+
+		for (n in CHAR_KEYS)
+			charRt.get(n).evs.sort(function(a:NoteEv, b:NoteEv):Int return a.t < b.t ? -1 : (a.t > b.t ? 1 : 0));
+		noteMarks.sort(function(a:NoteMark, b:NoteMark):Int return a.t < b.t ? -1 : (a.t > b.t ? 1 : 0));
+	}
+
+	function updateChars()
+	{
+		for (n in CHAR_KEYS)
+		{
+			var rt:CharRt = charRt.get(n);
+			if (rt == null) continue;
+			var p:CharPose = charPose(rt, curTime);
+			if (rt.spr != null)
+			{
+				setPose(rt, p.name, p.frame);
+				continue;
+			}
+			// No sprite for this character: the placeholder box shows what it would be doing.
+			var singing:Bool = p.name.indexOf('sing') == 0 || p.name == 'hey';
+			rt.curName = p.name;
+			var lb:FlxText = fallbackLabel.get(n);
+			var txt:String = singing ? n + '\n' + p.name : n;
+			if (lb.text != txt) lb.text = txt;
+			fallbackBox.get(n).alpha = singing ? 1 : 0.6;
+		}
+	}
+
+	function hudAnims():String
+	{
+		var s:String = '';
+		for (n in CHAR_KEYS)
+		{
+			var rt:CharRt = charRt.get(n);
+			s += n + ':' + (rt == null || rt.curName == null ? '-' : rt.curName) + '  ';
+		}
+		return s;
+	}
+
+	function snapT(t:Float):Float
+	{
+		if (!snapBeats || beats.length == 0) return t;
+		var bi:Int = beatIdxAt(t);
+		var best:Float = bi >= 0 ? beats[bi] : beats[0];
+		if (bi + 1 < beats.length && Math.abs(beats[bi + 1] - t) < Math.abs(best - t)) best = beats[bi + 1];
+		return best;
+	}
+
+	/** Adds a keyframe each time the singing side changes, so the camera follows whoever is playing notes. */
+	function generateFromNotes()
+	{
+		if (noteMarks.length == 0)
+		{
+			setStatus('Open a chart with notes first');
+			return;
+		}
+		snap();
+		var focus:Array<String> = ['bf', 'dad', 'gf'];
+		var lastWho:Int = -1;
+		var lastKeyT:Float = -999;
+		var added:Int = 0;
+		for (m in noteMarks)
+		{
+			if (m.who == lastWho) continue;
+			if (m.t - lastKeyT < 1.0) continue;
+			lastWho = m.who;
+			lastKeyT = m.t;
+			if (findKeyNear(m.t, 0.05) >= 0) continue;
+			keys.push({
+				t: r2(m.t),
+				x: 0,
+				y: 0,
+				zoom: 1,
+				angle: 0,
+				ease: 'quadOut',
+				focus: focus[m.who]
+			});
+			added++;
+		}
+		sortKeys();
+		changed('Generated ' + added + ' keyframes from notes', true);
 	}
 
 	function buildOverlayHud()
@@ -705,9 +1436,9 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			add(l);
 		}
 
-		var names:Array<String> = ['Sections', 'Keyframes'];
-		var ys:Array<Int> = [SEC_Y + 4, KEY_Y + 10];
-		for (i in 0...2)
+		var names:Array<String> = ['Sections', 'Notes', 'Keyframes'];
+		var ys:Array<Int> = [SEC_Y + 4, NOTE_Y + 6, KEY_Y + 10];
+		for (i in 0...3)
 			addLaneLabel(names[i], TLY + ys[i]);
 		for (i in 0...LANES.length)
 			addLaneLabel(LANES[i], TLY + CURVE_Y + i * CURVE_H + 2);
@@ -749,6 +1480,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			for (s in sections)
 				fill(tx(s.start), SEC_Y + 2, (s.end - s.start) * tlPps - 1, SEC_H - 4, s.gf ? 0xFF8A7A10 : (s.mustHit ? 0xFF1F5FA8 : 0xFFA82A3F));
 
+		fill(0, NOTE_Y, tlW, NOTE_H, 0xFF151520);
 		fill(0, KEY_Y, tlW, KEY_H, 0xFF181824);
 		for (i in 0...LANES.length)
 			fill(0, CURVE_Y + i * CURVE_H, tlW, CURVE_H - 1, i % 2 == 0 ? 0xFF161621 : 0xFF1A1A27);
@@ -762,6 +1494,18 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 				if (x >= 0 && x < tlW && tlPps > 25) fill(x, RULER_H, 1, TL_H - RULER_H, idx % 4 == 0 ? 0xFF2C2C44 : 0xFF202030);
 				idx++;
 			}
+		}
+
+		// Note lane: one row per character (BF, DAD, GF), thin bar = sustain.
+		for (m in noteMarks)
+		{
+			var nx:Float = tx(m.t);
+			if (nx > tlW) break;
+			var nw:Float = m.len * tlPps;
+			if (nx + nw < 0) continue;
+			var ny:Float = NOTE_Y + 3 + m.who * 7;
+			if (nw > 2) fill(nx + 1, ny + 2, nw, 2, NOTE_DIM[m.who]);
+			fill(nx, ny, 2, 5, NOTE_COL[m.who]);
 		}
 
 		var steps:Array<Float> = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60];
@@ -968,7 +1712,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		viewCam.angle = v.angle;
 
 		hud.text = fmt(curTime) + (playing ? '  PLAY' : '  PAUSE') + '   x:' + Std.int(v.x) + ' y:' + Std.int(v.y) + '  zoom:' + r2(v.zoom) + '  angle:'
-			+ r2(v.angle) + (keys.length == 0 ? '\nNo keyframes yet - drag the video or press K' : '');
+			+ r2(v.angle) + '\n' + hudAnims() + (keys.length == 0 ? '\nNo keyframes yet - drag the video or press K' : '');
 		safeFrame.visible = showSafe;
 	}
 
@@ -1455,6 +2199,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 		sections = [];
 		beats = [];
+		rawNotes = [];
 		var t:Float = 0;
 		var curBpm:Float = bpm;
 		var list:Array<Dynamic> = s.notes == null ? [] : s.notes;
@@ -1464,18 +2209,43 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			var nBeats:Float = sec.sectionBeats != null ? Std.parseFloat(Std.string(sec.sectionBeats)) : (sec.lengthInSteps != null ? sec.lengthInSteps / 4 : 4);
 			if (Math.isNaN(nBeats) || nBeats <= 0) nBeats = 4;
 			var beatLen:Float = 60 / Math.max(1, curBpm);
-			sections.push({start: t, end: t + nBeats * beatLen, mustHit: sec.mustHitSection == true, gf: sec.gfSection == true});
+			sections.push({
+				start: t,
+				end: t + nBeats * beatLen,
+				mustHit: sec.mustHitSection == true,
+				gf: sec.gfSection == true,
+				bpm: curBpm,
+				alt: sec.altAnim == true
+			});
 			for (b in 0...Std.int(Math.ceil(nBeats)))
 				beats.push(t + b * beatLen);
+
+			var sn:Array<Dynamic> = sec.sectionNotes;
+			if (sn != null)
+				for (n in sn)
+				{
+					var arr:Array<Dynamic> = n;
+					if (arr == null || arr.length < 2) continue;
+					var lane:Int = Std.int(nz(arr[1], 0));
+					if (lane < 0) continue;
+					rawNotes.push({
+						t: nz(arr[0], 0) / 1000,
+						lane: lane,
+						len: arr.length > 2 ? nz(arr[2], 0) : 0,
+						ntype: arr.length > 3 && Std.isOfType(arr[3], String) ? Std.string(arr[3]) : '',
+						sec: sections.length - 1
+					});
+				}
 			t += nBeats * beatLen;
 		}
 		songLen = Math.max(1, t);
 
 		loadAudio(nm);
 
-		var root:String = findModRoot(path);
-		if (inst == null || voices == null) loadAudioFromDisk(root, path);
-		var stageInfo:String = loadStage(root, s.stage == null ? '' : Std.string(s.stage), p1Name, p2Name, gfName);
+		var modRoot:String = findModRoot(path);
+		if (inst == null || voices == null) loadAudioFromDisk(modRoot, path);
+		var stageInfo:String = loadStage(modRoot, s.stage == null ? '' : Std.string(s.stage), p1Name, p2Name, gfName);
+		buildCharEvents();
 
 		curTime = 0;
 		tlOff = 0;
@@ -1597,14 +2367,32 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 				+ "', focus = '" + k.focus + "'},");
 		l.push('}');
 		l.push('');
-		l.push('local function ease(name, t)');
-		l.push("    if name == 'quadIn' then return t * t");
-		l.push("    elseif name == 'quadOut' then return 1 - (1 - t) * (1 - t)");
-		l.push("    elseif name == 'quadInOut' then if t < 0.5 then return 2 * t * t else return 1 - 2 * (1 - t) * (1 - t) end");
-		l.push("    elseif name == 'sineInOut' then return -(math.cos(math.pi * t) - 1) / 2");
-		l.push("    elseif name == 'cubeOut' then return 1 - (1 - t) ^ 3");
-		l.push("    elseif name == 'cubeIn' then return t ^ 3");
+		l.push('local eases = {');
+		l.push('    linear = function(t) return t end,');
+		l.push('    quadIn = function(t) return t * t end,');
+		l.push('    quadOut = function(t) return 1 - (1 - t) * (1 - t) end,');
+		l.push('    quadInOut = function(t) if t < 0.5 then return 2 * t * t end return 1 - 2 * (1 - t) * (1 - t) end,');
+		l.push('    cubeIn = function(t) return t ^ 3 end,');
+		l.push('    cubeOut = function(t) return 1 - (1 - t) ^ 3 end,');
+		l.push('    cubeInOut = function(t) if t < 0.5 then return 4 * t ^ 3 end return 1 - ((-2 * t + 2) ^ 3) / 2 end,');
+		l.push('    sineIn = function(t) return 1 - math.cos(t * math.pi / 2) end,');
+		l.push('    sineOut = function(t) return math.sin(t * math.pi / 2) end,');
+		l.push('    sineInOut = function(t) return -(math.cos(math.pi * t) - 1) / 2 end,');
+		l.push('    expoOut = function(t) if t >= 1 then return 1 end return 1 - 2 ^ (-10 * t) end,');
+		l.push('    backOut = function(t) local u = t - 1 return 1 + 2.70158 * u ^ 3 + 1.70158 * u ^ 2 end,');
+		l.push('    elasticOut = function(t) return 2 ^ (-10 * t) * math.sin((t - 0.1) * 2 * math.pi / 0.4) + 1 end,');
+		l.push('    bounceOut = function(t)');
+		l.push('        if t < 1 / 2.75 then return 7.5625 * t * t end');
+		l.push('        if t < 2 / 2.75 then t = t - 1.5 / 2.75 return 7.5625 * t * t + 0.75 end');
+		l.push('        if t < 2.5 / 2.75 then t = t - 2.25 / 2.75 return 7.5625 * t * t + 0.9375 end');
+		l.push('        t = t - 2.625 / 2.75');
+		l.push('        return 7.5625 * t * t + 0.984375');
 		l.push('    end');
+		l.push('}');
+		l.push('');
+		l.push('local function ease(name, t)');
+		l.push('    local f = eases[name]');
+		l.push('    if f then return f(t) end');
 		l.push('    return t');
 		l.push('end');
 		l.push('');
@@ -1699,6 +2487,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 					{label: 'Duplicate           Ctrl+D', cb: duplicateSel},
 					{label: 'Delete              Del', cb: deleteSel},
 					{label: 'Generate from sections', cb: generateFromSections},
+					{label: 'Generate from notes', cb: generateFromNotes},
+					{label: (snapBeats ? '[x]' : '[ ]') + ' Snap to beats', cb: function() snapBeats = !snapBeats},
 					{label: 'Clear all keyframes', cb: clearKeys},
 					{
 						label: (askEnabled ? '[x]' : '[ ]') + ' Save prompts',
@@ -1725,6 +2515,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 					},
 					{label: (showSafe ? '[x]' : '[ ]') + ' Safe frame', cb: function() showSafe = !showSafe},
 					{label: (followHead ? '[x]' : '[ ]') + ' Follow playhead', cb: function() followHead = !followHead},
+					{label: (charAnims ? '[x]' : '[ ]') + ' Character animations', cb: function() charAnims = !charAnims},
 					{label: 'Timeline zoom in', cb: function() zoomTimeline(1.25)},
 					{label: 'Timeline zoom out', cb: function() zoomTimeline(0.8)}
 				];
@@ -1744,7 +2535,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 					{label: 'Mouse wheel on video: zoom', cb: function() {}},
 					{label: 'Double-click keyframe lane: add', cb: function() {}},
 					{label: 'Ctrl+wheel timeline: zoom, wheel: scroll', cb: function() {}},
-					{label: 'Drag diamond: move keyframe in time', cb: function() {}}
+					{label: 'Drag diamond: move keyframe in time', cb: function() {}},
+					{label: 'Notes lane: BF/DAD/GF notes drive anims', cb: function() {}}
 				];
 		}
 	}
@@ -1929,6 +2721,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		head.visible = hx >= 0 && hx < tlW;
 		head.x = TLX + hx - 1;
 
+		updateChars();
 		applyCamera();
 		timeText.text = fmt(curTime) + ' / ' + fmt(songLen) + (unsaved ? '   * unsaved' : '') + '   keys: ' + keys.length;
 
@@ -2092,7 +2885,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			{
 				var now:Float = Timer.stamp();
 				if (my >= KEY_Y && my < KEY_Y + KEY_H && now - lastClick < 0.35 && !playing)
-					addKeyAt(Math.max(0, timeAt(mx)));
+					addKeyAt(Math.max(0, snapT(timeAt(mx))));
 				else
 				{
 					commitPending();
@@ -2108,7 +2901,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 		if (dragKey >= 0 && dragKey < keys.length && FlxG.mouse.pressed)
 		{
-			var nt:Float = r2(Math.max(0, timeAt(mx) - dragGrab));
+			var nt:Float = r2(Math.max(0, snapT(timeAt(mx) - dragGrab)));
 			if (Math.abs(nt - keys[dragKey].t) > 0.001)
 			{
 				if (!dragMoved)

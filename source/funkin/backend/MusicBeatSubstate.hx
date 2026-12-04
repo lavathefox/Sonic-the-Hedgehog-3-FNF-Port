@@ -4,6 +4,9 @@ import flixel.FlxSubState;
 
 class MusicBeatSubstate extends FlxSubState
 {
+	static inline var MAX_SECTIONS_PER_UPDATE:Int = 1024;
+	static inline var DEFAULT_SECTION_STEPS:Int = 16;
+
 	public function new()
 	{
 		super();
@@ -27,7 +30,6 @@ class MusicBeatSubstate extends FlxSubState
 
 	override function update(elapsed:Float)
 	{
-		//everyStep();
 		if(!persistentUpdate) MusicBeatState.timePassedOnState += elapsed;
 		var oldStep:Int = curStep;
 
@@ -51,15 +53,23 @@ class MusicBeatSubstate extends FlxSubState
 		super.update(elapsed);
 	}
 
+	private function getSectionSteps():Int
+	{
+		var steps:Int = Math.round(getBeatsOnSection() * 4);
+		return steps < 1 ? DEFAULT_SECTION_STEPS : steps;
+	}
+
 	private function updateSection():Void
 	{
-		if(stepsToDo < 1) stepsToDo = Math.round(getBeatsOnSection() * 4);
-		while(curStep >= stepsToDo)
+		if(stepsToDo < 1) stepsToDo = getSectionSteps();
+
+		var processed:Int = 0;
+		while(curStep >= stepsToDo && processed < MAX_SECTIONS_PER_UPDATE)
 		{
 			curSection++;
-			var beats:Float = getBeatsOnSection();
-			stepsToDo += Math.round(beats * 4);
+			stepsToDo += getSectionSteps();
 			sectionHit();
+			processed++;
 		}
 	}
 
@@ -74,9 +84,9 @@ class MusicBeatSubstate extends FlxSubState
 		{
 			if (PlayState.SONG.notes[i] != null)
 			{
-				stepsToDo += Math.round(getBeatsOnSection() * 4);
+				stepsToDo += getSectionSteps();
 				if(stepsToDo > curStep) break;
-				
+
 				curSection++;
 			}
 		}
@@ -94,7 +104,11 @@ class MusicBeatSubstate extends FlxSubState
 	{
 		var lastChange = Conductor.getBPMFromSeconds(Conductor.songPosition);
 
-		var shit = ((Conductor.songPosition - ClientPrefs.data.noteOffset) - lastChange.songTime) / lastChange.stepCrochet;
+		var stepLength:Float = lastChange.stepCrochet;
+		if (!(stepLength > 0)) stepLength = Conductor.stepCrochet;
+		if (!(stepLength > 0)) return;
+
+		var shit = ((Conductor.songPosition - ClientPrefs.data.noteOffset) - lastChange.songTime) / stepLength;
 		curDecStep = lastChange.stepTime + shit;
 		curStep = lastChange.stepTime + Math.floor(shit);
 	}
@@ -107,14 +121,12 @@ class MusicBeatSubstate extends FlxSubState
 
 	public function beatHit():Void
 	{
-		//do literally nothing dumbass
 	}
-	
+
 	public function sectionHit():Void
 	{
-		//yep, you guessed it, nothing again, dumbass
 	}
-	
+
 	function getBeatsOnSection()
 	{
 		var val:Null<Float> = 4;

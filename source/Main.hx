@@ -73,6 +73,7 @@ class Main extends Sprite
     #end
 
     static inline var GAME_TITLE:String = 'Sonic the Hedgehog 3 (FNF Port)';
+    static inline var STARTUP_LOG_NAME:String = 'startup_log.txt';
     #if (CRASH_HANDLER && sys)
     static inline var CRASH_LOG_NAME:String = 'CRASH_LOG.txt';
     static inline var CRASH_LOG_LIMIT:Int = 512 * 1024;
@@ -94,6 +95,7 @@ class Main extends Sprite
         instance = this;
         startupTime = Timer.stamp();
         lastFrameTime = startupTime;
+        resetStartupLog();
 
         #if (CRASH_HANDLER && sys)
         Lib.current.loaderInfo.uncaughtErrorEvents.addEventListener(UncaughtErrorEvent.UNCAUGHT_ERROR, onCrash);
@@ -103,7 +105,9 @@ class Main extends Sprite
         #end
 
         var needsPermission:Bool = setupStorage();
+        logStartup('storage ready');
         setupProgress();
+        logStartup('progress ready');
         #if (CRASH_HANDLER && android)
         writeLaunchLog();
         #end
@@ -115,6 +119,7 @@ class Main extends Sprite
         Mods.pushGlobalMods();
         #end
         Mods.loadTopMod();
+        logStartup('mods ready');
 
         #if html5
         FlxG.save.bind('funkin', 'sonic3-fnf-port');
@@ -122,6 +127,7 @@ class Main extends Sprite
         FlxG.save.bind('funkin', CoolUtil.getSavePath());
         #end
         Highscore.load();
+        logStartup('saves ready');
 
         #if (HSCRIPT_ALLOWED && !html5)
         setupScriptLogging();
@@ -136,25 +142,71 @@ class Main extends Sprite
         #end
 
         var startState:Class<FlxState> = needsPermission ? states.PermissionState : getStartState();
+        logStartup('creating game');
         addChild(new FlxGame(game.width, game.height, startState, game.framerate, game.framerate, game.skipSplash, game.startFullscreen));
+        FlxG.signals.postStateSwitch.add(logState);
 
-        ClientPrefs.loadPrefs();
-        Language.reloadPhrases();
+        runStartupStep('preferences', function() ClientPrefs.loadPrefs());
+        runStartupStep('language', function() Language.reloadPhrases());
 
         #if PC_OPTIONS
-        options.pc.PCOptions.init();
+        runStartupStep('pc options', function() options.pc.PCOptions.init());
         #end
 
         setupStage();
         setupFPS();
         setupWindow();
         setupRuntime();
-        Optimizer.init();
+        runStartupStep('optimizer', function() Optimizer.init());
         #if html5
         setupBrowser();
         #end
         registerEvents();
         initialized = true;
+        logStartup('startup finished');
+    }
+
+    static function resetStartupLog():Void
+    {
+        #if desktop
+        try
+        {
+            sys.io.File.saveContent(STARTUP_LOG_NAME, 'start ' + Date.now().toString() + '\n');
+        }
+        catch (error:Dynamic) {}
+        #end
+    }
+
+    static function logStartup(message:String):Void
+    {
+        #if desktop
+        try
+        {
+            var output = sys.io.File.append(STARTUP_LOG_NAME, false);
+            output.writeString(Math.round(getUptime() * 1000) + ' ms: ' + message + '\n');
+            output.close();
+        }
+        catch (error:Dynamic) {}
+        #end
+    }
+
+    static function logState():Void
+    {
+        logStartup('state: ' + Type.getClassName(Type.getClass(FlxG.state)));
+    }
+
+    static function runStartupStep(name:String, step:Void->Void):Void
+    {
+        logStartup(name + '...');
+        try
+        {
+            step();
+            logStartup(name + ' ok');
+        }
+        catch (error:Dynamic)
+        {
+            logStartup(name + ' failed: ' + Std.string(error) + haxe.CallStack.toString(haxe.CallStack.exceptionStack()));
+        }
     }
 
     static function getStartState():Class<FlxState>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <project>
     <!-- Sonic the Hedgehog 3 (FNF Port) - cross-platform build configuration -->
-    <app title="Sonic the Hedgehog 3 (FNF Port)" file="Sonic3Funkin" packageName="me.funkin.sonic3" package="me.funkin.sonic3" main="Main" version="0.2.8" company="ShadowMario" />
+    <app title="Sonic the Hedgehog 3 (FNF Port)" file="Sonic3Funkin" packageName="me.funkin.sonic3" package="me.funkin.sonic3" main="Main" version="0.2.8" company="LavatheFox" />
     <app preloader="flixel.system.FlxPreloader" />
     <set name="APP_ID" value="0x0100f6c013bbc000" />
     <set name="SWF_VERSION" value="11.8" />

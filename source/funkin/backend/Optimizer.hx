@@ -298,7 +298,7 @@ class Optimizer
 			Paths.clearUnusedMemory();
 		#end
 
-		collect(true, false);
+		collect(true);
 	}
 
 	public static function describe():String
@@ -873,7 +873,7 @@ class Optimizer
 		applyFramerate();
 
 		if (level >= BALANCED)
-			collect(true, level >= PERFORMANCE || bits == 32);
+			collect(true);
 
 		refreshGc();
 	}
@@ -1079,7 +1079,7 @@ class Optimizer
 		#if cpp
 		if (gcFrozen && used > gcBase + gcBudget())
 		{
-			collect(false, false);
+			collect(false);
 			gcBase = usedMemory();
 			return;
 		}
@@ -1100,14 +1100,11 @@ class Optimizer
 		#end
 	}
 
-	static function collect(major:Bool, compact:Bool):Void
+	static function collect(major:Bool):Void
 	{
 		#if cpp
 		Gc.enable(true);
 		Gc.run(major);
-
-		if (compact)
-			Gc.compact();
 
 		if (gcFrozen)
 			Gc.enable(false);
@@ -1136,7 +1133,7 @@ class Optimizer
 		#if cpp
 		if (gcFrozen) return;
 
-		collect(true, false);
+		collect(true);
 		gcBase = usedMemory();
 		gcFrozen = true;
 		Gc.enable(false);

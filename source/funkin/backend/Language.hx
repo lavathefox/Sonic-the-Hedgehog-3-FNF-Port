@@ -11,56 +11,16 @@ class Language
 	public static function reloadPhrases()
 	{
 		#if TRANSLATIONS_ALLOWED
-		var langFile:String = ClientPrefs.data.language;
-
 		phrases.clear();
 
-		if (langFile == 'ESPANOL')
+		var langFile:String = ClientPrefs.data.language;
+		var defaultLang:String = ClientPrefs.defaultData.language;
+
+		if (!loadLanguage(langFile) && langFile != defaultLang)
 		{
-			loadSpanishPhrases();
-		}
-		else
-		{
-			var loadedText:Array<String> = Mods.mergeAllTextsNamed('data/$langFile.lang');
-			var hasPhrases:Bool = false;
-
-			for (num => phrase in loadedText)
-			{
-				phrase = phrase.trim();
-
-				if (num < 1 && !phrase.contains(':'))
-				{
-					phrases.set('language_name', phrase.trim());
-					continue;
-				}
-
-				if (phrase.length < 4 || phrase.startsWith('//'))
-					continue;
-
-				var n:Int = phrase.indexOf(':');
-
-				if (n < 0)
-					continue;
-
-				var key:String = phrase.substr(0, n).trim().toLowerCase();
-
-				var value:String = phrase.substr(n);
-
-				n = value.indexOf('"');
-
-				if (n < 0)
-					continue;
-
-				phrases.set(key, value.substring(n + 1, value.lastIndexOf('"')).replace('\\n', '\n'));
-				hasPhrases = true;
-			}
-
-			if (!hasPhrases)
-			{
-				ClientPrefs.data.language = ClientPrefs.defaultData.language;
-				reloadPhrases();
-				return;
-			}
+			phrases.clear();
+			ClientPrefs.data.language = defaultLang;
+			loadLanguage(defaultLang);
 		}
 
 		var alphaPath:String = getFileTranslation('images/alphabet');
@@ -80,92 +40,131 @@ class Language
 	}
 
 	#if TRANSLATIONS_ALLOWED
+	private static function loadLanguage(langFile:String):Bool
+	{
+		if (langFile == 'ESPANOL')
+		{
+			loadSpanishPhrases();
+			return true;
+		}
+
+		var loadedText:Array<String> = Mods.mergeAllTextsNamed('data/$langFile.lang');
+
+		if (loadedText == null)
+			return false;
+
+		var hasPhrases:Bool = false;
+
+		for (num => line in loadedText)
+		{
+			var phrase:String = line.trim();
+
+			if (num < 1 && !phrase.contains(':'))
+			{
+				phrases.set('language_name', phrase);
+				continue;
+			}
+
+			if (phrase.length < 4 || phrase.startsWith('//'))
+				continue;
+
+			var n:Int = phrase.indexOf(':');
+
+			if (n < 0)
+				continue;
+
+			var key:String = phrase.substr(0, n).trim().toLowerCase();
+			var value:String = phrase.substr(n);
+
+			n = value.indexOf('"');
+
+			if (n < 0)
+				continue;
+
+			phrases.set(key, value.substring(n + 1, value.lastIndexOf('"')).replace('\\n', '\n'));
+			hasPhrases = true;
+		}
+
+		return hasPhrases;
+	}
+
 	private static function loadSpanishPhrases():Void
 	{
-		phrases.set('language_name', 'Español');
+		var spanish:Map<String, String> = [
+			'language_name' => 'Español',
+			'yes' => 'Sí',
+			'no' => 'No',
+			'ok' => 'Aceptar',
+			'cancel' => 'Cancelar',
+			'confirm' => 'Confirmar',
+			'back' => 'Atrás',
+			'accept' => 'Aceptar',
+			'reset' => 'Restablecer',
+			'default' => 'Predeterminado',
+			'on' => 'Activado',
+			'off' => 'Desactivado',
+			'story_mode' => 'Modo Historia',
+			'freeplay' => 'Partida Libre',
+			'options' => 'Opciones',
+			'credits' => 'Créditos',
+			'donate' => 'Donar',
+			'mods' => 'Mods',
+			'achievements' => 'Logros',
+			'gallery' => 'Galería',
+			'preferences' => 'Preferencias',
+			'gameplay' => 'Jugabilidad',
+			'controls' => 'Controles',
+			'graphics' => 'Gráficos',
+			'visuals' => 'Visuales',
+			'language' => 'Idioma',
+			'languages' => 'Idiomas',
+			'notes' => 'Notas',
+			'left' => 'Izquierda',
+			'down' => 'Abajo',
+			'up' => 'Arriba',
+			'right' => 'Derecha',
+			'ui' => 'Interfaz',
+			'volume' => 'Volumen',
+			'debug' => 'Depuración',
+			'key_1' => 'Tecla 1',
+			'key_2' => 'Tecla 2',
+			'reset_to_default_keys' => 'Restablecer teclas',
+			'fullscreen' => 'Pantalla completa',
+			'framerate' => 'Velocidad de fotogramas',
+			'antialiasing' => 'Antialiasing',
+			'low_quality' => 'Baja calidad',
+			'shaders' => 'Shaders',
+			'cache_on_gpu' => 'Caché en GPU',
+			'distractions' => 'Distracciones',
+			'flashing_lights' => 'Luces parpadeantes',
+			'camera_zooms' => 'Zoom de cámara',
+			'combo_position' => 'Posición del combo',
+			'time_bar' => 'Barra de tiempo',
+			'downscroll' => 'Notas hacia abajo',
+			'middlescroll' => 'Notas centradas',
+			'ghost_tapping' => 'Ghost Tapping',
+			'miss_sound' => 'Sonido al fallar',
+			'botplay' => 'Botplay',
+			'practice' => 'Práctica',
+			'resume' => 'Continuar',
+			'restart_song' => 'Reiniciar canción',
+			'exit_to_menu' => 'Salir al menú',
+			'exit' => 'Salir',
+			'note_colors' => 'Colores de notas',
+			'adjust_delay_and_combo' => 'Ajustar retraso y combo',
+			'english' => 'Inglés',
+			'portuguese' => 'Portugués',
+			'spanish' => 'Español'
+		];
 
-		// General
-		phrases.set('yes', 'Sí');
-		phrases.set('no', 'No');
-		phrases.set('ok', 'Aceptar');
-		phrases.set('cancel', 'Cancelar');
-		phrases.set('confirm', 'Confirmar');
-		phrases.set('back', 'Atrás');
-		phrases.set('accept', 'Aceptar');
-		phrases.set('reset', 'Restablecer');
-		phrases.set('default', 'Predeterminado');
-		phrases.set('on', 'Activado');
-		phrases.set('off', 'Desactivado');
+		for (key => value in spanish)
+			phrases.set(key, value);
+	}
 
-		// Main menu / common menus
-		phrases.set('story_mode', 'Modo Historia');
-		phrases.set('freeplay', 'Partida Libre');
-		phrases.set('options', 'Opciones');
-		phrases.set('credits', 'Créditos');
-		phrases.set('donate', 'Donar');
-		phrases.set('mods', 'Mods');
-		phrases.set('achievements', 'Logros');
-		phrases.set('gallery', 'Galería');
-
-		// Options
-		phrases.set('preferences', 'Preferencias');
-		phrases.set('gameplay', 'Jugabilidad');
-		phrases.set('controls', 'Controles');
-		phrases.set('graphics', 'Gráficos');
-		phrases.set('visuals', 'Visuales');
-		phrases.set('language', 'Idioma');
-		phrases.set('languages', 'Idiomas');
-
-		// Controls
-		phrases.set('notes', 'Notas');
-		phrases.set('left', 'Izquierda');
-		phrases.set('down', 'Abajo');
-		phrases.set('up', 'Arriba');
-		phrases.set('right', 'Derecha');
-		phrases.set('ui', 'Interfaz');
-		phrases.set('volume', 'Volumen');
-		phrases.set('debug', 'Depuración');
-		phrases.set('key_1', 'Tecla 1');
-		phrases.set('key_2', 'Tecla 2');
-		phrases.set('reset_to_default_keys', 'Restablecer teclas');
-
-		// Graphics
-		phrases.set('fullscreen', 'Pantalla completa');
-		phrases.set('framerate', 'Velocidad de fotogramas');
-		phrases.set('antialiasing', 'Antialiasing');
-		phrases.set('low_quality', 'Baja calidad');
-		phrases.set('shaders', 'Shaders');
-		phrases.set('cache_on_gpu', 'Caché en GPU');
-
-		// Visuals
-		phrases.set('distractions', 'Distracciones');
-		phrases.set('flashing_lights', 'Luces parpadeantes');
-		phrases.set('camera_zooms', 'Zoom de cámara');
-		phrases.set('combo_position', 'Posición del combo');
-		phrases.set('time_bar', 'Barra de tiempo');
-
-		// Gameplay
-		phrases.set('downscroll', 'Notas hacia abajo');
-		phrases.set('middlescroll', 'Notas centradas');
-		phrases.set('ghost_tapping', 'Ghost Tapping');
-		phrases.set('miss_sound', 'Sonido al fallar');
-		phrases.set('botplay', 'Botplay');
-		phrases.set('practice', 'Práctica');
-
-		// Pause
-		phrases.set('resume', 'Continuar');
-		phrases.set('restart_song', 'Reiniciar canción');
-		phrases.set('exit_to_menu', 'Salir al menú');
-		phrases.set('exit', 'Salir');
-
-		// Notes / gameplay
-		phrases.set('note_colors', 'Colores de notas');
-		phrases.set('adjust_delay_and_combo', 'Ajustar retraso y combo');
-
-		// Language menu
-		phrases.set('english', 'Inglés');
-		phrases.set('portuguese', 'Portugués');
-		phrases.set('spanish', 'Español');
+	inline static private function formatKey(key:String)
+	{
+		final hideChars = ~/[~&\\\/;:<>#.,'"%?!]/g;
+		return hideChars.replace(key.replace(' ', '_'), '').toLowerCase().trim();
 	}
 	#end
 
@@ -203,14 +202,6 @@ class Language
 
 		return key;
 	}
-
-	#if TRANSLATIONS_ALLOWED
-	inline static private function formatKey(key:String)
-	{
-		final hideChars = ~/[~&\\\/;:<>#.,'"%?!]/g;
-		return hideChars.replace(key.replace(' ', '_'), '').toLowerCase().trim();
-	}
-	#end
 
 	#if LUA_ALLOWED
 	public static function addLuaCallbacks(lua:State)

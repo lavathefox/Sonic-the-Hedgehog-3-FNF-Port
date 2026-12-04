@@ -64,6 +64,13 @@ namespace SonicWinAPI
         if (!GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof(m))) return 0;
         return static_cast<double>(m.WorkingSetSize);
     }
+    static double totalMemory()
+    {
+        MEMORYSTATUSEX s = {};
+        s.dwLength = sizeof(s);
+        if (!GlobalMemoryStatusEx(&s)) return 0;
+        return static_cast<double>(s.ullTotalPhys);
+    }
     static double peakMemory()
     {
         PROCESS_MEMORY_COUNTERS_EX m = {};
@@ -273,6 +280,15 @@ class WinAPI
     {
         #if (windows && cpp)
         return nativeGetMemory();
+        #else
+        return 0;
+        #end
+    }
+
+    public static function getTotalMemory():Float
+    {
+        #if (windows && cpp)
+        return nativeGetTotalMemory();
         #else
         return 0;
         #end
@@ -500,6 +516,9 @@ class WinAPI
 
     @:functionCode('return SonicWinAPI::memory();')
     private static function nativeGetMemory():Float return 0;
+
+    @:functionCode('return SonicWinAPI::totalMemory();')
+    private static function nativeGetTotalMemory():Float return 0;
 
     @:functionCode('return SonicWinAPI::peakMemory();')
     private static function nativeGetPeakMemory():Float return 0;

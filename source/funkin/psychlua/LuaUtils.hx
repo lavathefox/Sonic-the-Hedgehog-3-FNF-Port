@@ -447,6 +447,8 @@ class LuaUtils
 		#end
 		#elseif linux
 		return 'linux';
+		#elseif ios
+		return 'ios';
 		#elseif mac
 		return 'mac';
 		#elseif html5

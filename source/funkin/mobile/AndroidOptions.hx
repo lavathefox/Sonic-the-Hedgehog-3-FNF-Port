@@ -106,8 +106,6 @@ class AndroidOptions
 	static inline var BUTTON_B_X:Float = 700;
 	static inline var BUTTON_B_Y:Float = 560;
 
-	static inline var BATTERY_SAVER_FPS:Int = 60;
-
 	static var loaded:Bool = false;
 
 	static function namesOf<T>(list:Array<OptionChoice<T>>):Array<String>
@@ -316,21 +314,7 @@ class AndroidOptions
 
 	public static function applyBatterySaver():Void
 	{
-		var target:Int = ClientPrefs.data.framerate;
-
-		if (ClientPrefs.data.mobileBatterySaver && target > BATTERY_SAVER_FPS)
-			target = BATTERY_SAVER_FPS;
-
-		if (target > FlxG.drawFramerate)
-		{
-			FlxG.updateFramerate = target;
-			FlxG.drawFramerate = target;
-		}
-		else
-		{
-			FlxG.drawFramerate = target;
-			FlxG.updateFramerate = target;
-		}
+		backend.Optimizer.applyFramerate();
 	}
 
 	public static function resetToDefaults():Void

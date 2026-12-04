@@ -16,6 +16,7 @@ import lime.app.Application;
 import lime.system.System;
 import states.Sonic3TitleStateV2;
 import backend.Highscore;
+import backend.Optimizer;
 import backend.Sonic3Storage;
 #if sys
 import save.Save;
@@ -137,6 +138,10 @@ class Main extends Sprite
         var startState:Class<FlxState> = needsPermission ? states.PermissionState : getStartState();
         addChild(new FlxGame(game.width, game.height, startState, game.framerate, game.framerate, game.skipSplash, game.startFullscreen));
 
+        // Saved options must be loaded here: the Sonic title flow never goes through TitleState.
+        ClientPrefs.loadPrefs();
+        Language.reloadPhrases();
+
         #if PC_OPTIONS
         options.pc.PCOptions.init();
         #end
@@ -145,6 +150,7 @@ class Main extends Sprite
         setupFPS();
         setupWindow();
         setupRuntime();
+        Optimizer.init();
         #if html5
         setupBrowser();
         #end

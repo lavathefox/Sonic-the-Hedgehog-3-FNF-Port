@@ -1,5 +1,9 @@
 package backend;
 
+import debug.DeviceMonitor;
+import debug.FPSCounter;
+import debug.FrameStats;
+import debug.ThermalState;
 import flixel.FlxG;
 import flixel.util.FlxSave;
 import haxe.Timer;
@@ -7,8 +11,11 @@ import openfl.system.System;
 #if cpp
 import cpp.vm.Gc;
 #end
-#if (cpp && !SWITCH_BUILD)
+#if ((cpp || html5) && !SWITCH_BUILD)
 import lime.graphics.opengl.GL;
+#end
+#if (windows && cpp)
+import external.windows.WinAPI;
 #end
 
 class Optimizer
@@ -20,7 +27,12 @@ class Optimizer
 
 	public static final MODES:Array<String> = ['AUTO', 'OFF', 'BALANCED', 'PERFORMANCE', 'EXTREME'];
 
+	public static final FPS_LIMITS:Array<String> = ['DEFAULT', '30', '60', '90', '120', '144', '240', 'SCREEN'];
+
 	public static var mode(default, null):String = 'AUTO';
+	public static var fpsLimit(default, null):String = 'DEFAULT';
+	public static var powerCap(default, null):Int = 0;
+	public static final stats:FrameStats = new FrameStats(240);
 	public static var level(default, null):Int = BALANCED;
 	public static var initialized(default, null):Bool = false;
 	public static var gcFrozen(default, null):Bool = false;
@@ -44,6 +56,13 @@ class Optimizer
 	static inline var MEMORY_CLEAN_MAX_COOLDOWN:Float = 120.0;
 	static inline var MEGABYTE:Float = 1048576.0;
 	static inline var GPU_PROBE_MAX_TRIES:Int = 5;
+	static inline var GOOD_RATIO:Float = 0.95;
+	static inline var GOOD_WINDOWS_TO_RECOVER:Int = 30;
+	static inline var GOOD_WINDOWS_MAX:Int = 240;
+	static inline var MIN_FPS:Int = 30;
+	static inline var CALM_FPS:Int = 60;
+	static inline var HOT_FPS:Int = 45;
+	static inline var LOW_BATTERY_PERCENT:Int = 15;
 
 	static final SOFTWARE_GPU:Array<String> = [
 		'llvmpipe', 'swiftshader', 'software', 'gdi generic', 'microsoft basic', 'softpipe'
@@ -51,7 +70,7 @@ class Optimizer
 
 	static final WEAK_GPU:Array<String> = [
 		'mali-4', 'mali-t6', 'mali-t7', 'adreno (tm) 2', 'adreno (tm) 3', 'adreno 2', 'adreno 3',
-		'powervr sgx', 'vivante', 'videocore', 'gma', 'geforce 7', 'geforce 8', 'geforce 9',
+		'mali-g31', 'mali-g51', 'adreno (tm) 50', 'powervr sgx', 'powervr rogue ge8', 'vivante', 'videocore', 'v3d', 'gma', 'geforce 7', 'geforce 8', 'geforce 9',
 		'radeon hd 2', 'radeon hd 3', 'radeon x'
 	];
 
@@ -76,6 +95,11 @@ class Optimizer
 	static var windowFrames:Int = 0;
 	static var windowDirty:Bool = false;
 	static var slowWindows:Int = 0;
+	static var goodWindows:Int = 0;
+	static var recoverNeeded:Int = GOOD_WINDOWS_TO_RECOVER;
+	static var recovered:Bool = false;
+	static var pending:Bool = false;
+	static var suspended:Bool = false;
 
 	static var memoryTimer:Float = 0;
 	static var cleanCooldown:Float = 0;
@@ -91,6 +115,7 @@ class Optimizer
 		initialized = true;
 
 		loadStore();
+		DeviceMonitor.update(true);
 		probeHardware();
 		lastStamp = Timer.stamp();
 
@@ -98,45 +123,59 @@ class Optimizer
 		FlxG.signals.preStateSwitch.add(onPreStateSwitch);
 		FlxG.signals.postStateSwitch.add(onPostStateSwitch);
 
-		applyLevel();
+		apply();
 		writeReport();
 		trace(describe());
 		#end
 	}
 
-	public static function refresh():Void
+	/** Call before the preferences are reloaded or reset, so forced values are not mistaken for the user's. */
+	public static function release():Void
 	{
-		originals.clear();
-		applied.clear();
-
-		if (!initialized)
-		{
-			init();
-			return;
-		}
-
-		applyLevel();
+		restoreAll();
 	}
 
+	/** Call after the preferences were reloaded or reset. */
+	public static function refresh():Void
+	{
+		apply();
+	}
+
+	/** Puts the user's own values back in ClientPrefs.data while they are being written to disk. */
 	public static function beforeSave():Void
 	{
 		for (field => value in applied)
 		{
 			var current:Dynamic = Reflect.field(ClientPrefs.data, field);
 
-			if (current == value)
-				Reflect.setField(ClientPrefs.data, field, originals.get(field));
-			else
+			if (current != value)
 				originals.set(field, current);
+
+			Reflect.setField(ClientPrefs.data, field, originals.get(field));
 		}
 	}
 
 	public static function afterSave():Void
 	{
-		restoreAll();
+		for (field => value in applied)
+			Reflect.setField(ClientPrefs.data, field, value);
+	}
 
-		if (initialized)
-			applyLevel();
+	/** Used by the graphics menu so it shows and edits the user's real settings. Ignored during a song. */
+	public static function suspend():Void
+	{
+		if (inSong()) return;
+
+		suspended = true;
+		restoreAll();
+	}
+
+	public static function resume():Void
+	{
+		if (!suspended) return;
+
+		suspended = false;
+		apply();
 	}
 
 	public static function setMode(newMode:String):Void
@@ -150,32 +189,117 @@ class Optimizer
 		mode = newMode;
 
 		if (mode == 'AUTO')
+		{
 			learned = OFF;
+			recovered = false;
+			recoverNeeded = GOOD_WINDOWS_TO_RECOVER;
+		}
 
 		saveStore();
-		thawGc();
-		restoreAll();
-		applyLevel();
-		refreshGc();
+		requestApply();
 		writeReport();
 
 		trace(describe());
 	}
 
-	public static function cycleMode():Void
+	public static function cycleMode(step:Int = 1):Void
 	{
-		var index:Int = MODES.indexOf(mode) + 1;
+		setMode(MODES[wrapIndex(MODES.indexOf(mode) + step, MODES.length)]);
+	}
 
-		if (index >= MODES.length)
-			index = 0;
+	public static function setFpsLimit(value:String):Void
+	{
+		if (value == null || FPS_LIMITS.indexOf(value) == -1) return;
 
-		setMode(MODES[index]);
+		fpsLimit = value;
+		saveStore();
+		applyFramerate();
+		writeReport();
+	}
+
+	public static function cycleFpsLimit(step:Int = 1):Void
+	{
+		setFpsLimit(FPS_LIMITS[wrapIndex(FPS_LIMITS.indexOf(fpsLimit) + step, FPS_LIMITS.length)]);
+	}
+
+	static function wrapIndex(index:Int, length:Int):Int
+	{
+		return ((index % length) + length) % length;
+	}
+
+	/** The only place that should turn the user's framerate preference into the running framerate. */
+	public static function applyFramerate():Void
+	{
+		if (FlxG.game == null || inEmulator()) return;
+
+		var target:Int = ClientPrefs.data.framerate;
+		var screen:Int = screenRate();
+		var current:Int = initialized ? level : OFF;
+
+		if (fpsLimit == 'SCREEN')
+		{
+			if (screen > 0)
+				target = screen;
+		}
+		else if (fpsLimit != 'DEFAULT')
+		{
+			var chosen:Null<Int> = Std.parseInt(fpsLimit);
+
+			if (chosen != null)
+				target = chosen;
+		}
+		else if (current >= PERFORMANCE)
+			target = capped(target, CALM_FPS);
+		else if (current >= BALANCED && PlatformUtil.isMobile && screen > 0)
+			target = capped(target, screen);
+
+		if (PlatformUtil.isMobile && ClientPrefs.data.mobileBatterySaver)
+			target = capped(target, CALM_FPS);
+
+		if (current > OFF && powerCap > 0)
+			target = capped(target, powerCap);
+
+		if (target < MIN_FPS)
+			target = MIN_FPS;
+
+		if (target > FlxG.drawFramerate)
+		{
+			FlxG.updateFramerate = target;
+			FlxG.drawFramerate = target;
+		}
+		else
+		{
+			FlxG.drawFramerate = target;
+			FlxG.updateFramerate = target;
+		}
+	}
+
+	static inline function capped(value:Int, cap:Int):Int
+	{
+		return value > cap ? cap : value;
+	}
+
+	static function screenRate():Int
+	{
+		return Math.round(DeviceMonitor.refreshRate);
+	}
+
+	static function inSong():Bool
+	{
+		return Std.isOfType(FlxG.state, PlayState);
+	}
+
+	static function inEmulator():Bool
+	{
+		if (FlxG.state == null) return false;
+
+		return Type.getClassName(Type.getClass(FlxG.state)) == 'states.GensState';
 	}
 
 	public static function flushMemory():Void
 	{
 		#if !html5
-		if (!Std.isOfType(FlxG.state, PlayState))
+		if (!inSong())
 			Paths.clearUnusedMemory();
 		#end
 
@@ -184,19 +308,29 @@ class Optimizer
 
 	public static function describe():String
 	{
-		return 'Optimizer[mode=' + mode + ', level=' + levelName(level) + ', gc=' + (gcFrozen ? 'frozen' : 'auto')
-			+ ', weakness=' + weakness + ', ' + bits + '-bit]';
+		return 'Optimizer[mode=' + mode + ', level=' + levelName(level) + (pending ? ' (change pending)' : '') + ', fps limit=' + fpsLimit
+			+ (powerCap > 0 ? ', power cap=' + powerCap : '') + ', gc=' + (gcFrozen ? 'frozen' : 'auto') + ', weakness=' + weakness
+			+ ', ' + DeviceMonitor.architecture() + ' ' + bits + '-bit]';
 	}
 
 	public static function report():String
 	{
+		stats.refresh();
+
 		var lines:Array<String> = [
 			'Optimizer report',
+			'platform: ' + PlatformUtil.name,
 			'mode: ' + mode,
 			'level: ' + levelName(level),
 			'learned level: ' + levelName(learned),
+			'fps limit: ' + fpsLimit,
+			'target fps: ' + FlxG.drawFramerate,
+			'average fps: ' + Math.round(stats.avgFps),
+			'1% low fps: ' + Math.round(stats.low1Fps),
+			'hitches (recent frames): ' + stats.hitches,
+			'screen refresh: ' + (screenRate() > 0 ? screenRate() + ' Hz' : 'unknown'),
 			'weakness score: ' + weakness,
-			'architecture: ' + bits + '-bit',
+			'architecture: ' + DeviceMonitor.architecture() + ' (' + bits + '-bit)',
 			'ram: ' + (ramMb > 0 ? ramMb + ' MB' : 'unknown'),
 			'cpu cores: ' + (cores > 0 ? Std.string(cores) : 'unknown'),
 			'gpu: ' + (gpuName != '' ? gpuName : 'unknown'),
@@ -236,6 +370,11 @@ class Optimizer
 			if (savedMode != null && MODES.indexOf(Std.string(savedMode)) != -1)
 				mode = Std.string(savedMode);
 
+			var savedLimit:Dynamic = store.data.fpsLimit;
+
+			if (savedLimit != null && FPS_LIMITS.indexOf(Std.string(savedLimit)) != -1)
+				fpsLimit = Std.string(savedLimit);
+
 			var savedLevel:Dynamic = store.data.learned;
 
 			if (savedLevel != null)
@@ -259,6 +398,7 @@ class Optimizer
 		try
 		{
 			store.data.mode = mode;
+			store.data.fpsLimit = fpsLimit;
 			store.data.learned = learned;
 			store.flush();
 		}
@@ -298,7 +438,7 @@ class Optimizer
 		catch (e:Dynamic) {}
 		#end
 
-		#if x86_BUILD
+		#if (x86_BUILD || HXCPP_M32 || HXCPP_ARMV7 || HXCPP_X86)
 		return 32;
 		#else
 		return 64;
@@ -307,7 +447,21 @@ class Optimizer
 
 	static function detectRamMb():Int
 	{
-		#if (sys && (android || linux))
+		// Android and iOS are answered by the native helpers behind DeviceMonitor.
+		if (DeviceMonitor.ramTotalBytes > 0)
+			return Std.int(DeviceMonitor.ramTotalBytes / MEGABYTE);
+
+		#if (windows && cpp)
+		var total:Float = WinAPI.getTotalMemory();
+
+		if (total > 0)
+			return Std.int(total / MEGABYTE);
+		#elseif mac
+		var bytes:Float = Std.parseFloat(sysctl('hw.memsize'));
+
+		if (!Math.isNaN(bytes) && bytes > 0)
+			return Std.int(bytes / MEGABYTE);
+		#elseif (sys && (android || linux))
 		try
 		{
 			var text:String = readProc('/proc/meminfo');
@@ -322,14 +476,41 @@ class Optimizer
 			}
 		}
 		catch (e:Dynamic) {}
+		#elseif html5
+		// Only Chromium browsers report this, in GB and never above 8.
+		var gigabytes:Dynamic = Reflect.field(js.Browser.navigator, 'deviceMemory');
+
+		if (gigabytes != null)
+			return Std.int((gigabytes : Float) * 1024);
 		#end
 
 		return -1;
 	}
 
+	#if mac
+	static function sysctl(key:String):String
+	{
+		try
+		{
+			var process = new sys.io.Process('sysctl', ['-n', key]);
+			var text:String = StringTools.trim(process.stdout.readAll().toString());
+			process.close();
+			return text;
+		}
+		catch (e:Dynamic) {}
+
+		return '';
+	}
+	#end
+
 	static function detectCores():Int
 	{
-		#if (sys && windows)
+		if (DeviceMonitor.cpuCores > 0)
+			return DeviceMonitor.cpuCores;
+
+		#if SWITCH_BUILD
+		return 3;
+		#elseif (sys && windows)
 		var env:String = Sys.getEnv('NUMBER_OF_PROCESSORS');
 
 		if (env != null)
@@ -339,9 +520,12 @@ class Optimizer
 			if (parsed != null)
 				return parsed;
 		}
-		#end
+		#elseif mac
+		var count:Null<Int> = Std.parseInt(sysctl('hw.ncpu'));
 
-		#if (sys && (android || linux))
+		if (count != null)
+			return count;
+		#elseif (sys && (android || linux))
 		try
 		{
 			var text:String = readProc('/proc/cpuinfo');
@@ -360,6 +544,11 @@ class Optimizer
 				return count;
 		}
 		catch (e:Dynamic) {}
+		#elseif html5
+		var threads:Dynamic = Reflect.field(js.Browser.navigator, 'hardwareConcurrency');
+
+		if (threads != null)
+			return Std.int(threads);
 		#end
 
 		return -1;
@@ -402,7 +591,7 @@ class Optimizer
 
 	static function probeGpu():Void
 	{
-		#if (cpp && !SWITCH_BUILD)
+		#if ((cpp || html5) && !SWITCH_BUILD)
 		try
 		{
 			if (FlxG.stage == null || FlxG.stage.context3D == null) return;
@@ -480,6 +669,12 @@ class Optimizer
 
 		score += gpuScore;
 
+		#if html5
+		// Browser builds run slower than native ones, more so on phones.
+		if (js.Browser.navigator.userAgent.indexOf('Mobi') != -1)
+			score += 2;
+		#end
+
 		if (maxTexture > 0)
 		{
 			if (maxTexture <= 2048) score += 2;
@@ -505,10 +700,7 @@ class Optimizer
 		weakness = computeWeakness();
 
 		if (mode == 'AUTO')
-		{
-			restoreAll();
-			applyLevel();
-		}
+			requestApply();
 
 		writeReport();
 		trace(describe());
@@ -545,35 +737,57 @@ class Optimizer
 		return autoLevel();
 	}
 
+	static function apply():Void
+	{
+		if (!initialized) return;
+
+		pending = false;
+		restoreAll();
+		applyLevel();
+	}
+
+	// Stages read lowQuality and shaders while they are being built, so changing them mid-song can break them.
+	static function requestApply():Void
+	{
+		if (!initialized) return;
+
+		if (inSong())
+		{
+			pending = true;
+			applyFramerate();
+		}
+		else
+		{
+			thawGc();
+			apply();
+			refreshGc();
+		}
+	}
+
 	static function applyLevel():Void
 	{
 		level = resolveLevel();
 
-		if (level >= BALANCED)
+		if (!suspended && level >= BALANCED)
 		{
-			var mobile:Bool = PlatformUtil.isMobile;
-
-			if (mobile || level >= PERFORMANCE)
-				forceMaxInt('framerate', 60);
-
-			if (!mobile && bits == 32)
+			#if !html5
+			if (!PlatformUtil.isMobile && (bits == 32 || level >= PERFORMANCE))
 				forceValue('cacheOnGPU', true);
+			#end
 
 			if (level >= PERFORMANCE)
 			{
 				forceValue('shaders', false);
 				forceValue('lowQuality', true);
 				forceValue('comboStacking', false);
-				forceMaxFloat('splashAlpha', 0.35);
 
-				if (!mobile)
-					forceValue('cacheOnGPU', true);
-			}
-
-			if (level >= EXTREME)
-			{
-				forceValue('antialiasing', false);
-				forceMaxFloat('splashAlpha', 0.0);
+				if (level >= EXTREME)
+				{
+					forceValue('antialiasing', false);
+					forceMaxFloat('splashAlpha', 0.0);
+				}
+				else
+					forceMaxFloat('splashAlpha', 0.35);
 			}
 		}
 
@@ -596,21 +810,6 @@ class Optimizer
 		remember(field, current);
 		applied.set(field, value);
 		Reflect.setField(ClientPrefs.data, field, value);
-	}
-
-	static function forceMaxInt(field:String, cap:Int):Void
-	{
-		var current:Dynamic = Reflect.field(ClientPrefs.data, field);
-
-		if (current == null) return;
-
-		var number:Float = current;
-
-		if (number <= cap) return;
-
-		remember(field, current);
-		applied.set(field, cap);
-		Reflect.setField(ClientPrefs.data, field, cap);
 	}
 
 	static function forceMaxFloat(field:String, cap:Float):Void
@@ -637,22 +836,6 @@ class Optimizer
 		applied.clear();
 	}
 
-	static function applyFramerate():Void
-	{
-		var target:Int = ClientPrefs.data.framerate;
-
-		if (target > FlxG.drawFramerate)
-		{
-			FlxG.updateFramerate = target;
-			FlxG.drawFramerate = target;
-		}
-		else
-		{
-			FlxG.drawFramerate = target;
-			FlxG.updateFramerate = target;
-		}
-	}
-
 	static function applyFocusLost():Void
 	{
 		if (FlxG.game == null) return;
@@ -676,22 +859,28 @@ class Optimizer
 	static function onPreStateSwitch():Void
 	{
 		thawGc();
+
+		// The next state has not been built yet, so this is the safe moment for a deferred change.
+		if (pending)
+			apply();
 	}
 
 	static function onPostStateSwitch():Void
 	{
 		lastStamp = Timer.stamp();
 		stateAge = 0;
-		windowTime = 0;
-		windowFrames = 0;
-		windowDirty = false;
+		resetWindow();
 		slowWindows = 0;
+		goodWindows = 0;
 		memoryTimer = 0;
 		cleanCooldown = 0;
 		cleanBackoff = MEMORY_CLEAN_COOLDOWN;
+		stats.reset();
 
 		if (!gpuProbed && gpuTries < GPU_PROBE_MAX_TRIES)
 			retryGpuProbe();
+
+		applyFramerate();
 
 		if (level >= BALANCED)
 			collect(true, level >= PERFORMANCE || bits == 32);
@@ -699,21 +888,33 @@ class Optimizer
 		refreshGc();
 	}
 
+	static function resetWindow():Void
+	{
+		windowTime = 0;
+		windowFrames = 0;
+		windowDirty = false;
+	}
+
 	static function onPostUpdate():Void
 	{
 		#if (desktop && !OPTIMIZER_NO_HOTKEY)
 		if (FlxG.keys.justPressed.F10)
+		{
 			cycleMode();
+
+			if (FPSCounter.instance != null)
+				FPSCounter.instance.showNotice('Optimizer: ' + mode + (pending ? ' (after this song)' : ''));
+		}
 		#end
 
 		var now:Float = Timer.stamp();
 		var delta:Float = now - lastStamp;
 		lastStamp = now;
 
-		if (level <= OFF) return;
-
 		if (delta > 0.5)
 			windowDirty = true;
+		else
+			stats.push(delta * 1000);
 
 		stateAge += delta;
 		windowTime += delta;
@@ -722,9 +923,7 @@ class Optimizer
 		if (windowTime >= WINDOW_SECONDS)
 		{
 			evaluateWindow();
-			windowTime = 0;
-			windowFrames = 0;
-			windowDirty = false;
+			resetWindow();
 		}
 
 		if (cleanCooldown > 0)
@@ -735,13 +934,40 @@ class Optimizer
 		if (memoryTimer >= MEMORY_CHECK_SECONDS)
 		{
 			memoryTimer = 0;
-			watchMemory();
+			watchDevice();
+
+			if (level > OFF)
+				watchMemory();
 		}
+	}
+
+	static function watchDevice():Void
+	{
+		DeviceMonitor.update();
+
+		var cap:Int = 0;
+
+		if (DeviceMonitor.thermal >= ThermalState.CRITICAL)
+			cap = MIN_FPS;
+		else if (DeviceMonitor.thermal >= ThermalState.SEVERE)
+			cap = HOT_FPS;
+		else if (!DeviceMonitor.charging && DeviceMonitor.batteryPercent >= 0 && DeviceMonitor.batteryPercent <= LOW_BATTERY_PERCENT)
+			cap = HOT_FPS;
+		else if (DeviceMonitor.powerSaver)
+			cap = CALM_FPS;
+
+		if (cap == powerCap) return;
+
+		powerCap = cap;
+		applyFramerate();
+		resetWindow();
+		windowDirty = true;
 	}
 
 	static function evaluateWindow():Void
 	{
-		if (mode != 'AUTO' || level >= EXTREME || windowDirty || stateAge < WARMUP_SECONDS || Std.isOfType(FlxG.state, LoadingState))
+		if (mode != 'AUTO' || pending || suspended || powerCap > 0 || windowDirty || stateAge < WARMUP_SECONDS
+			|| Std.isOfType(FlxG.state, LoadingState) || inEmulator())
 		{
 			slowWindows = 0;
 			return;
@@ -749,32 +975,67 @@ class Optimizer
 
 		var fps:Float = windowFrames / windowTime;
 		var target:Float = FlxG.drawFramerate;
+		var screen:Int = screenRate();
+
+		// With vsync, and in browsers, frames never come faster than the screen refreshes.
+		if (screen > 0 && screen < target)
+			target = screen;
+
+		#if html5
+		if (target > CALM_FPS)
+			target = CALM_FPS;
+		#end
 
 		if (fps < target * SLOW_RATIO)
+		{
 			slowWindows++;
+			goodWindows = 0;
+		}
 		else
+		{
 			slowWindows = 0;
 
-		if (slowWindows >= SLOW_WINDOWS_TO_ESCALATE)
+			if (fps >= target * GOOD_RATIO)
+				goodWindows++;
+		}
+
+		if (slowWindows >= SLOW_WINDOWS_TO_ESCALATE && level < EXTREME)
 		{
 			slowWindows = 0;
 			escalate();
+		}
+		else if (goodWindows >= recoverNeeded && learned > detectBaseLevel())
+		{
+			goodWindows = 0;
+			recover();
 		}
 	}
 
 	static function escalate():Void
 	{
-		var next:Int = level + 1;
+		// A drop right after recovering means recovery was too eager, so wait longer next time.
+		if (recovered && recoverNeeded < GOOD_WINDOWS_MAX)
+			recoverNeeded *= 2;
 
-		if (next > EXTREME) return;
+		recovered = false;
+		goodWindows = 0;
+		changeLearned(level + 1, 'low FPS');
+	}
 
-		learned = next;
+	static function recover():Void
+	{
+		recovered = true;
+		changeLearned(learned - 1, 'stable FPS');
+	}
+
+	static function changeLearned(value:Int, reason:String):Void
+	{
+		learned = value;
 		saveStore();
-		restoreAll();
-		applyLevel();
+		requestApply();
 		writeReport();
 
-		trace('Optimizer: low FPS detected -> ' + describe());
+		trace('Optimizer: ' + reason + ' -> ' + describe());
 	}
 
 	static function memoryCeiling():Float
@@ -813,25 +1074,38 @@ class Optimizer
 		return megabytes * MEGABYTE;
 	}
 
+	static function usedMemory():Float
+	{
+		// System.totalMemory is an Int and wraps around above 2 GB.
+		#if cpp
+		return Gc.memInfo64(Gc.MEM_INFO_USAGE);
+		#else
+		return System.totalMemory;
+		#end
+	}
+
 	static function watchMemory():Void
 	{
 		#if !html5
-		var used:Float = System.totalMemory;
+		var used:Float = usedMemory();
 
 		#if cpp
 		if (gcFrozen && used > gcBase + gcBudget())
 		{
 			collect(false, false);
-			gcBase = System.totalMemory;
+			gcBase = usedMemory();
 			return;
 		}
 		#end
 
-		if (cleanCooldown <= 0 && used > memoryCeiling())
+		if (DeviceMonitor.lowMemory)
+			thawGc();
+
+		if (cleanCooldown <= 0 && (DeviceMonitor.lowMemory || used > memoryCeiling()))
 		{
 			flushMemory();
 
-			var after:Float = System.totalMemory;
+			var after:Float = usedMemory();
 
 			cleanBackoff = after > used * 0.95 ? Math.min(cleanBackoff * 2, MEMORY_CLEAN_MAX_COOLDOWN) : MEMORY_CLEAN_COOLDOWN;
 			cleanCooldown = cleanBackoff;
@@ -858,11 +1132,17 @@ class Optimizer
 	static function refreshGc():Void
 	{
 		#if cpp
-		if (level >= PERFORMANCE && Std.isOfType(FlxG.state, PlayState))
+		if (level >= PERFORMANCE && inSong() && canFreezeGc())
 			freezeGc();
 		else
 			thawGc();
 		#end
+	}
+
+	// Postponing collection needs memory headroom that small and 32-bit devices do not have.
+	static function canFreezeGc():Bool
+	{
+		return bits == 64 && !DeviceMonitor.lowMemory && (ramMb < 0 || ramMb > 2560);
 	}
 
 	static function freezeGc():Void
@@ -871,7 +1151,7 @@ class Optimizer
 		if (gcFrozen) return;
 
 		collect(true, false);
-		gcBase = System.totalMemory;
+		gcBase = usedMemory();
 		gcFrozen = true;
 		Gc.enable(false);
 		#end

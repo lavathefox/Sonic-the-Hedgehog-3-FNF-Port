@@ -175,8 +175,10 @@ class ClientPrefs
         try
         {
             normalize();
+            Optimizer.beforeSave();
             for (field in Reflect.fields(data))
                 Reflect.setField(optionsSave.data, field, Reflect.field(data, field));
+            Optimizer.afterSave();
             optionsSave.data.schemaVersion = 1;
             optionsSave.data.migrated = true;
             controlsSave.data.keyboard = keyBinds;
@@ -202,6 +204,7 @@ class ClientPrefs
         #if ACHIEVEMENTS_ALLOWED
         Achievements.load();
         #end
+        Optimizer.release();
         var source:Dynamic = optionsSave.data;
         var migrate:Bool = source.migrated != true;
         if (migrate && FlxG.save != null)
@@ -230,6 +233,7 @@ class ClientPrefs
         applySettings();
         loadControls();
         if (migrate) trySaveSettings();
+        Optimizer.refresh();
     }
 
     static function normalize():Void
@@ -251,16 +255,7 @@ class ClientPrefs
     {
         if (Main.fpsVar != null) Main.fpsVar.visible = data.showFPS;
         FlxG.autoPause = data.autoPause;
-        if (data.framerate > FlxG.drawFramerate)
-        {
-            FlxG.updateFramerate = data.framerate;
-            FlxG.drawFramerate = data.framerate;
-        }
-        else
-        {
-            FlxG.drawFramerate = data.framerate;
-            FlxG.updateFramerate = data.framerate;
-        }
+        Optimizer.applyFramerate();
         if (FlxG.save != null)
         {
             if (FlxG.save.data.volume != null) FlxG.sound.volume = FlxG.save.data.volume;
@@ -295,9 +290,11 @@ class ClientPrefs
 
     public static function restoreDefaults(?saveNow:Bool = true):Void
     {
+        Optimizer.release();
         data = {};
         optionsDirty = true;
         applySettings();
+        Optimizer.refresh();
         if (saveNow) saveSettings();
     }
 

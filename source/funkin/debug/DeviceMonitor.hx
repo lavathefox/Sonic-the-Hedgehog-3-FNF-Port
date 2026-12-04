@@ -212,14 +212,29 @@ class DeviceMonitor
 
 	public static function architecture():String
 	{
-		#if HXCPP_ARM64
-		return 'arm64';
-		#elseif HXCPP_ARMV7
-		return 'armv7';
-		#elseif HXCPP_M64
-		return 'x64';
-		#elseif HXCPP_M32
-		return 'x86';
+		#if cpp
+		// Asked to the C++ compiler: one Haxe build produces every Android ABI, so Haxe defines cannot tell them apart.
+		var code:Int = 0;
+		untyped __cpp__('
+#if defined(__aarch64__) || defined(_M_ARM64)
+{0} = 1;
+#elif defined(__arm__) || defined(_M_ARM)
+{0} = 2;
+#elif defined(__x86_64__) || defined(_M_X64)
+{0} = 3;
+#elif defined(__i386__) || defined(_M_IX86)
+{0} = 4;
+#endif
+', code);
+
+		return switch (code)
+		{
+			case 1: 'arm64';
+			case 2: 'armv7';
+			case 3: 'x64';
+			case 4: 'x86';
+			default: 'unknown';
+		}
 		#elseif html5
 		return 'wasm/js';
 		#else

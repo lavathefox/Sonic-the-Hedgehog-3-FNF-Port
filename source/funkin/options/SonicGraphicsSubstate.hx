@@ -11,6 +11,7 @@ import backend.MusicBeatSubstate;
 import backend.Paths;
 import backend.ClientPrefs;
 import backend.MobileControls;
+import backend.Optimizer;
 
 import objects.Character;
 
@@ -49,6 +50,8 @@ class SonicGraphicsSubstate extends MusicBeatSubstate
 	var framerateValueSprites:Array<FlxSprite> = [];
 	var framerateValueX:Float = 720;
 
+	var optimizerValueSprites:Array<FlxSprite> = [];
+
 	override public function create():Void
 	{
 		super.create();
@@ -57,6 +60,8 @@ class SonicGraphicsSubstate extends MusicBeatSubstate
 		canSelect = true;
 		isMoving = false;
 
+		Optimizer.suspend();
+
 		updateOptionsLanguage();
 
 		createOptionsCamera();
@@ -64,6 +69,7 @@ class SonicGraphicsSubstate extends MusicBeatSubstate
 		createOptions();
 		createCursor();
 		updateFramerateValue();
+		updateOptimizerValues();
 
 		updateSelection(false);
 
@@ -101,7 +107,9 @@ class SonicGraphicsSubstate extends MusicBeatSubstate
 					'ANTI-ALIASING',
 					'SHADERS',
 					'CACHE DA GPU',
-					'FRAMERATE'
+					'FRAMERATE',
+					'OTIMIZADOR',
+					'LIMITE FPS'
 				];
 
 			case 'ESPANOL':
@@ -110,7 +118,9 @@ class SonicGraphicsSubstate extends MusicBeatSubstate
 					'ANTI-ALIASING',
 					'SHADERS',
 					'CACHE DE GPU',
-					'FRAMERATE'
+					'FRAMERATE',
+					'OPTIMIZADOR',
+					'LIMITE FPS'
 				];
 
 			default:
@@ -119,7 +129,9 @@ class SonicGraphicsSubstate extends MusicBeatSubstate
 					'ANTI-ALIASING',
 					'SHADERS',
 					'GPU CACHING',
-					'FRAMERATE'
+					'FRAMERATE',
+					'OPTIMIZER',
+					'FPS LIMIT'
 				];
 		}
 	}
@@ -462,10 +474,99 @@ class SonicGraphicsSubstate extends MusicBeatSubstate
 		FlxG.sound.play(Paths.sound('confirmMenu'));
 	}
 
+	function getOptimizerModeText():String
+	{
+		var index:Int = Optimizer.MODES.indexOf(Optimizer.mode);
+
+		return switch (getCurrentLanguage())
+		{
+			case 'PORTUGUESE': ['AUTO', 'NAO', 'MEDIO', 'RAPIDO', 'EXTREMO'][index];
+			case 'ESPANOL': ['AUTO', 'NO', 'MEDIO', 'RAPIDO', 'EXTREMO'][index];
+			default: ['AUTO', 'OFF', 'MEDIUM', 'FAST', 'EXTREME'][index];
+		}
+	}
+
+	function getFpsLimitText():String
+	{
+		var language:String = getCurrentLanguage();
+
+		return switch (Optimizer.fpsLimit)
+		{
+			case 'DEFAULT': language == 'PORTUGUESE' ? 'PADRAO' : (language == 'ESPANOL' ? 'NORMAL' : 'DEFAULT');
+			case 'SCREEN': language == 'PORTUGUESE' ? 'TELA' : (language == 'ESPANOL' ? 'PANTALLA' : 'SCREEN');
+			default: Optimizer.fpsLimit;
+		}
+	}
+
+	function updateOptimizerValues():Void
+	{
+		if (closing)
+			return;
+
+		clearOptimizerValues();
+		createValueText(getOptimizerModeText(), 5);
+		createValueText(getFpsLimitText(), 6);
+	}
+
+	function createValueText(text:String, index:Int):Void
+	{
+		var offsetX:Float = -getOptionWidth(text) / 2;
+
+		for (i in 0...text.length)
+		{
+			var letter:FlxSprite = new FlxSprite(framerateValueX + offsetX, optionY + (index * optionSpacing));
+
+			letter.loadGraphic(Paths.image(getLetterPath(text.charAt(i))));
+			letter.antialiasing = false;
+			letter.scale.set(letterScale, letterScale);
+			letter.updateHitbox();
+			letter.scrollFactor.set();
+
+			add(letter);
+			setOptionsCamera(letter);
+
+			optimizerValueSprites.push(letter);
+
+			offsetX += letter.width;
+		}
+	}
+
+	function clearOptimizerValues():Void
+	{
+		for (letter in optimizerValueSprites)
+		{
+			remove(letter, true);
+			letter.destroy();
+		}
+
+		optimizerValueSprites = [];
+	}
+
+	function changeOptimizerOption(step:Int):Void
+	{
+		if (closing)
+			return;
+
+		if (curSelected == 5)
+			Optimizer.cycleMode(step);
+		else
+			Optimizer.cycleFpsLimit(step);
+
+		updateOptimizerValues();
+
+		FlxG.sound.play(Paths.sound('confirmMenu'));
+	}
+
 	function toggleCurrentOption():Void
 	{
 		if (closing || curSelected == 4)
 			return;
+
+		if (curSelected > 4)
+		{
+			changeOptimizerOption(1);
+			return;
+		}
 
 		switch (curSelected)
 		{
@@ -525,11 +626,15 @@ class SonicGraphicsSubstate extends MusicBeatSubstate
 		{
 			if (curSelected == 4)
 				changeFramerate(-10);
+			else if (curSelected > 4)
+				changeOptimizerOption(-1);
 		}
 		else if (FlxG.keys.justPressed.RIGHT || FlxG.keys.justPressed.D || MobileControls.rightJustPressed)
 		{
 			if (curSelected == 4)
 				changeFramerate(10);
+			else if (curSelected > 4)
+				changeOptimizerOption(1);
 		}
 		else if (FlxG.keys.justPressed.ENTER || FlxG.keys.justPressed.SPACE || FlxG.keys.justPressed.Z || MobileControls.aJustPressed)
 		{
@@ -595,9 +700,11 @@ class SonicGraphicsSubstate extends MusicBeatSubstate
 		}
 
 		framerateValueSprites = [];
+		clearOptimizerValues();
 
 
 		ClientPrefs.saveSettings();
+		Optimizer.resume();
 
 		if (optionsCamera != null)
 		{

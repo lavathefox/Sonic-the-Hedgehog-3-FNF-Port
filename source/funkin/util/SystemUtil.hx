@@ -83,17 +83,7 @@ class SystemUtil
 
     public static function getArchitecture():String
     {
-        #if arm64
-        return "ARM64";
-        #elseif arm
-        return "ARM";
-        #elseif x86_64
-        return "x64";
-        #elseif (x86 || i386)
-        return "x86";
-        #else
-        return "Unknown";
-        #end
+        return debug.DeviceMonitor.architecture();
     }
 
     public static function getLanguage():String

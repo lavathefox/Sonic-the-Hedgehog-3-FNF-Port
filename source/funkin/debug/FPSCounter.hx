@@ -376,6 +376,8 @@ class FPSCounter extends Sprite
 
 		lines.push('Quality: ' + PerformanceGovernor.level.label() + (PerformanceGovernor.running ? ' (' + PerformanceGovernor.lastReason + ')' : ' (governor off)'));
 
+		lines.push(backend.Optimizer.describe());
+
 		final device:String = DeviceMonitor.deviceLine();
 
 		if (device.length > 0)

@@ -142,21 +142,7 @@ class PCOptions
 
 	public static function applyFramerate():Void
 	{
-		if (FlxG.game == null)
-			return;
-
-		var target:Int = ClientPrefs.data.framerate;
-
-		if (target > FlxG.drawFramerate)
-		{
-			FlxG.updateFramerate = target;
-			FlxG.drawFramerate = target;
-		}
-		else
-		{
-			FlxG.drawFramerate = target;
-			FlxG.updateFramerate = target;
-		}
+		backend.Optimizer.applyFramerate();
 	}
 
 	public static function setFullscreen(value:Bool):Void

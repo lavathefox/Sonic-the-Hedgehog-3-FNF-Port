@@ -30,6 +30,8 @@ on:
           - windows
           - android
           - linux
+          - windows32
+          - mac
           - all
       build_type:
         description: Build type
@@ -41,7 +43,7 @@ on:
       android_abis:
         description: Android architectures
         type: choice
-        default: arm64
+        default: arm64+armv7
         options:
           - arm64
           - arm64+armv7
@@ -68,7 +70,7 @@ env:
   HXCPP_COMPILE_CACHE: ${{ github.workspace }}/.hxcpp_cache
   GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=4
   BUILD_TYPE: ${{ inputs.build_type || 'release' }}
-  ANDROID_ABIS: ${{ inputs.android_abis || 'arm64' }}
+  ANDROID_ABIS: ${{ inputs.android_abis || 'arm64+armv7' }}
 
 defaults:
   run:
@@ -77,12 +79,12 @@ defaults:
 jobs:
   build:
     name: Build ${{ matrix.target }}
-    runs-on: ${{ matrix.target == 'windows' && 'windows-latest' || matrix.target == 'linux' && 'ubuntu-22.04' || 'ubuntu-latest' }}
+    runs-on: ${{ startsWith(matrix.target, 'windows') && 'windows-latest' || matrix.target == 'mac' && 'macos-15-intel' || matrix.target == 'linux' && 'ubuntu-22.04' || 'ubuntu-latest' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.targets == 'all' && '["windows","android","linux"]' || contains(fromJSON('["windows","android","linux"]'), inputs.targets) && format('["{0}"]', inputs.targets) || '["windows","android"]') }}
+        target: ${{ fromJSON(inputs.targets == 'all' && '["windows","windows32","android","linux","mac"]' || contains(fromJSON('["windows","windows32","android","linux","mac"]'), inputs.targets) && format('["{0}"]', inputs.targets) || '["windows","android"]') }}
 
     outputs:
       version: ${{ steps.info.outputs.version }}
@@ -127,6 +129,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libvlc-dev libvlccore-dev vlc-bin libgl1-mesa-dev libasound2-dev
+
+      - name: Install macOS tools
+        if: matrix.target == 'mac'
+        timeout-minutes: 10
+        run: |
+          brew list coreutils > /dev/null 2>&1 || brew install coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Set up Java
         if: matrix.target == 'android'
@@ -364,7 +373,11 @@ jobs:
           set -euo pipefail
           exec < /dev/null
           start=$(date +%s)
-          haxelib run lime build "$TARGET" "-$BUILD_TYPE"
+          if [ "$TARGET" = "windows32" ]; then
+            haxelib run lime build windows -32 "-$BUILD_TYPE" -D 32bits -D HXCPP_M32
+          else
+            haxelib run lime build "$TARGET" "-$BUILD_TYPE"
+          fi
           echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
 
       - name: Save compiled objects
@@ -388,6 +401,17 @@ jobs:
           case "$TARGET" in
             windows)
               7z a -tzip -mx=7 "dist/$name.zip" "./$bin/*" > /dev/null
+              ;;
+            windows32)
+              7z a -tzip -mx=7 "dist/$name.zip" "./export/32bit/windows/bin/*" > /dev/null
+              ;;
+            mac)
+              app=$(find export -type d -name '*.app' | head -n 1)
+              if [ -z "$app" ]; then
+                echo "::error::No .app was produced"
+                exit 1
+              fi
+              ditto -c -k --keepParent "$app" "dist/$name.zip"
               ;;
             linux)
               chmod +x "$bin"/* 2> /dev/null || true

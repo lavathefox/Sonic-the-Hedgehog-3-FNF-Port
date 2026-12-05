@@ -223,8 +223,8 @@ class GensEffects
 			fadeAlpha: c._fxFadeAlpha,
 			shakeIntensity: c._fxShakeIntensity,
 			shakeDuration: c._fxShakeDuration,
-			shakeX: c._fxShakeAxes != null && c._fxShakeAxes.x,
-			shakeY: c._fxShakeAxes != null && c._fxShakeAxes.y,
+			shakeX: c._fxShakeAxes.x,
+			shakeY: c._fxShakeAxes.y,
 			filtersEnabled: c.filtersEnabled,
 			filters: null
 		};

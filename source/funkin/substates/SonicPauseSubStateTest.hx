@@ -1,34 +1,57 @@
 package substates;
 
-import backend.WeekData;
 import backend.Highscore;
 import backend.Song;
 import backend.Mods;
+import backend.MobileControls;
 
 import flixel.FlxG;
 import flixel.FlxSprite;
-import flixel.group.FlxGroup.FlxTypedGroup;
+import flixel.graphics.FlxGraphic;
+import flixel.math.FlxMath;
+import flixel.math.FlxPoint;
 import flixel.system.FlxSound;
 import flixel.text.FlxText;
 import flixel.tweens.FlxEase;
 import flixel.tweens.FlxTween;
 import flixel.util.FlxColor;
-import flixel.util.FlxStringUtil;
 
-import states.StoryMenuState;
-import states.FreeplayState;
 import states.DataSelectState;
-import options.OptionsState;
-import backend.MobileControls;
+
+typedef PauseRow =
+{
+	var sprites:Array<FlxSprite>;
+	var left:Float;
+	var width:Float;
+	var y:Float;
+	var height:Float;
+}
 
 class SonicPauseSubStateTest extends MusicBeatSubstate
 {
+	public static var songName:String = null;
+
+	static inline var DEFAULT_PAUSE_MUSIC:String = 'TooSlowPause';
+	static inline var MAX_MUSIC_VOLUME:Float = 0.5;
+	static inline var MUSIC_FADE_SPEED:Float = 0.25;
+	static inline var NAV_HOLD_DELAY:Float = 0.5;
+	static inline var NAV_HOLD_INTERVAL:Float = 0.1;
+	static inline var SKIP_STEP:Float = 1000;
+	static inline var SKIP_HOLD_DELAY:Float = 0.5;
+	static inline var SKIP_HOLD_SPEED:Float = 45000;
+	static inline var ARROW_SPEED:Float = 18;
+	static inline var ARROW_COLUMN_OFFSET:Float = 122;
+	static inline var ARROW_GAP:Float = 40;
+	static inline var SPACE_WIDTH:Float = 16;
+	static inline var DIM_ALPHA:Float = 0.7;
+
 	var menuItems:Array<String> = [];
 	var menuItemsOG:Array<String> = ['Resume', 'Restart Song', 'Change Difficulty', 'Quit'];
 	var chartMenuItems:Array<String> = ['Leave Charting Mode', 'End Song', 'Toggle Practice Mode', 'Toggle Botplay'];
 	var difficultyChoices:Array<String> = [];
 
 	var curSelected:Int = 0;
+	var returnIndex:Int = 0;
 	var currentPage:Int = 1;
 	var totalPages:Int = 1;
 
@@ -36,114 +59,130 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 
 	var pauseMusic:FlxSound;
 
-	var practiceText:FlxText;
-
 	var curTime:Float = Math.max(0, Conductor.songPosition);
 
+	var pauseBG:FlxSprite;
+	var pauseBAR:FlxSprite;
+	var selectedArrow:FlxSprite;
+
+	var infoText:FlxText;
+	var pageText:FlxText;
 	var missingTextBG:FlxSprite;
 	var missingText:FlxText;
 
-	public static var songName:String = null;
-
-	var pauseBG:FlxSprite;
-	var selectedArrow:FlxSprite;
-	var pauseBAR:FlxSprite;
-
 	var letterScale:Float = 1.9;
 	var letterPath:String = 'pauseMenuEXE/letters/';
+	var alternateNumberPath:String = 'pauseMenuEXE/numbers/';
 
 	var digitScale:Float = 1.9;
 	var digitSpacing:Float = 15.2;
 	var numberPath:String = 'hud/numbers/';
 
 	var optionX:Float = 510;
-
-	var pauseBarFinalY:Float = 0;
-
-	var holdTime:Float = 0;
-	var cantUnpause:Float = 0.1;
+	var skipLabelX:Float = 410;
+	var skipDigitsX:Float = 680;
 
 	var normalY:Array<Float> = [130, 230, 310, 390];
-	var normalArrowY:Array<Float> = [137, 245, 320, 400, 480];
-
-  var changeDifficultyArrowX:Float = 180;
-
 	var chartY:Array<Float> = [70, 160, 250, 340, 430];
-	var chartArrowY:Array<Float> = [77, 167, 257, 347, 437];
 
-	var chartArrowX:Array<Float> = [250, 330, 290, 300, 360];
-
-	var letterSprites:Array<FlxSprite> = [];
-	var digitSprites:Array<FlxSprite> = [];
-
-	var skipTimeLetters:Array<FlxSprite> = [];
+	var rows:Array<PauseRow> = [];
 	var skipTimeDigits:Array<FlxSprite> = [];
+	var skipTimeIndex:Int = -1;
+	var skipTimeShown:String = '';
+
+	var glyphCache:Map<String, FlxGraphic> = new Map();
+	var digitCache:Map<String, FlxGraphic> = new Map();
+
+	var arrowTargetX:Float = 0;
+	var arrowTargetY:Float = 0;
+
+	var holdTime:Float = 0;
+	var navHold:Float = 0;
+	var navTick:Float = 0;
+	var cantUnpause:Float = 0.1;
+
+	var previousMouseVisible:Bool = false;
 
 	override function create()
 	{
-		if(Difficulty.list.length < 2)
+		cameras = [FlxG.cameras.list[FlxG.cameras.list.length - 1]];
+
+		if (Difficulty.list.length < 2)
 			menuItemsOG.remove('Change Difficulty');
 
 		totalPages = PlayState.chartingMode ? 2 : 1;
 		currentPage = 1;
 
-		for(i in 0...Difficulty.list.length)
-		{
+		for (i in 0...Difficulty.list.length)
 			difficultyChoices.push(Difficulty.getString(i));
-		}
 
 		difficultyChoices.push('BACK');
 
 		setupPage();
 
-		#if android
 		MobileControls.setEnabled(true);
 		MobileControls.addToState(this);
 		MobileControls.setVisible(true);
-		#end
 
-		pauseMusic = new FlxSound();
-
-		try
-		{
-			var pauseSong:String = getPauseSong();
-
-			if(pauseSong != null)
-				pauseMusic.loadEmbedded(Paths.music(pauseSong), true, true);
-		}
-		catch(e:Dynamic)
-		{
-		}
-
-		pauseMusic.volume = 0;
-
-		if(pauseMusic.length > 0)
-			pauseMusic.play(false, FlxG.random.int(0, Std.int(pauseMusic.length / 2)));
-		else
-			pauseMusic.play();
-
-		FlxG.sound.list.add(pauseMusic);
-
+		createPauseMusic();
 		createPauseVisuals();
 		createInformation();
 		createErrorText();
 
-		regenMenu();
+		#if !mobile
+		previousMouseVisible = FlxG.mouse.visible;
+		FlxG.mouse.visible = true;
+		#end
 
-		cameras = [FlxG.cameras.list[FlxG.cameras.list.length - 1]];
+		regenMenu();
+		snapArrow();
 
 		super.create();
+	}
+
+	function inSong():Bool
+	{
+		return PlayState.instance != null;
+	}
+
+	function isPractice():Bool
+	{
+		return inSong() && PlayState.instance.practiceMode;
+	}
+
+	function isBotplay():Bool
+	{
+		return inSong() && PlayState.instance.cpuControlled;
+	}
+
+	function isSkipSelected():Bool
+	{
+		return !inDifficultyMenu && skipTimeIndex >= 0 && curSelected == skipTimeIndex;
+	}
+
+	function clampIndex(index:Int):Int
+	{
+		if (rows.length == 0)
+			return 0;
+
+		if (index < 0)
+			return 0;
+
+		if (index >= rows.length)
+			return rows.length - 1;
+
+		return index;
 	}
 
 	function setupPage():Void
 	{
 		curSelected = 0;
 
-		if(currentPage == 2 && PlayState.chartingMode)
+		if (currentPage == 2 && PlayState.chartingMode)
 		{
 			menuItems = chartMenuItems.copy();
 
-			if(!PlayState.instance.startingSong)
+			if (inSong() && !PlayState.instance.startingSong)
 				menuItems.push('Skip Time');
 		}
 		else
@@ -154,596 +193,864 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 
 	function changePage(direction:Int):Void
 	{
-		if(!PlayState.chartingMode)
-			return;
-
-		if(inDifficultyMenu)
+		if (!PlayState.chartingMode || inDifficultyMenu)
 			return;
 
 		var newPage:Int = currentPage + direction;
 
-		if(newPage < 1)
+		if (newPage < 1)
 			newPage = totalPages;
 
-		if(newPage > totalPages)
+		if (newPage > totalPages)
 			newPage = 1;
 
-		if(newPage == currentPage)
+		if (newPage == currentPage)
 			return;
 
 		currentPage = newPage;
 
 		setupPage();
-
-		if(menuItems.length > 0 && menuItems[curSelected] == 'Skip Time')
-			curTime = Math.max(0, Conductor.songPosition);
-
 		regenMenu();
+		snapArrow();
 
+		playScroll();
+	}
+
+	function playScroll():Void
+	{
 		FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
+	}
+
+	function playConfirm():Void
+	{
+		FlxG.sound.play(Paths.sound('confirmMenu'), 0.6);
+	}
+
+	function playCancel():Void
+	{
+		FlxG.sound.play(Paths.sound('cancelMenu'));
+	}
+
+	function getPauseSongCandidates():Array<String>
+	{
+		var result:Array<String> = [];
+		var preference:String = Paths.formatToSongPath(Std.string(ClientPrefs.data.pauseMusic));
+
+		if (preference == 'none')
+			return result;
+
+		if (songName != null && songName.length > 0)
+		{
+			var formatted:String = Paths.formatToSongPath(songName);
+
+			if (formatted == 'none')
+				return result;
+
+			result.push(songName);
+			result.push(formatted);
+		}
+
+		result.push(DEFAULT_PAUSE_MUSIC);
+		result.push(preference);
+
+		return result;
+	}
+
+	function createPauseMusic():Void
+	{
+		for (key in getPauseSongCandidates())
+		{
+			var sound = Paths.returnSound('music/' + key, null, true, false);
+
+			if (sound == null)
+				continue;
+
+			try
+			{
+				pauseMusic = new FlxSound();
+				pauseMusic.loadEmbedded(sound, true, true);
+				pauseMusic.volume = 0;
+
+				var length:Float = pauseMusic.length;
+				pauseMusic.play(false, length > 0 ? FlxG.random.int(0, Std.int(length / 2)) : 0);
+
+				FlxG.sound.list.add(pauseMusic);
+			}
+			catch (error:Dynamic)
+			{
+				trace('Pause music failed: ' + Std.string(error));
+
+				if (pauseMusic != null)
+					pauseMusic.destroy();
+
+				pauseMusic = null;
+			}
+
+			return;
+		}
+	}
+
+	function updatePauseMusic(elapsed:Float):Void
+	{
+		if (pauseMusic != null && pauseMusic.volume < MAX_MUSIC_VOLUME)
+			pauseMusic.volume = Math.min(MAX_MUSIC_VOLUME, pauseMusic.volume + MUSIC_FADE_SPEED * elapsed);
+	}
+
+	function loadSafe(paths:Array<String>):FlxGraphic
+	{
+		for (path in paths)
+		{
+			try
+			{
+				var graphic:FlxGraphic = Paths.image(path);
+
+				if (graphic != null)
+					return graphic;
+			}
+			catch (error:Dynamic)
+			{
+			}
+		}
+
+		return null;
 	}
 
 	function createPauseVisuals():Void
 	{
 		pauseBG = new FlxSprite(0, 0);
 
-		pauseBG.frames = Paths.getSparrowAtlas('pauseMenuEXE/exepauseBG');
-		pauseBG.animation.addByPrefix('idle', 'idle', 12, true);
-		pauseBG.animation.play('idle');
+		var frames = Paths.getSparrowAtlas('pauseMenuEXE/exepauseBG');
+		var backgroundAlpha:Float = 1;
 
-		pauseBG.scale.set(3.8, 3.8);
-		pauseBG.updateHitbox();
+		if (frames != null)
+		{
+			pauseBG.frames = frames;
+			pauseBG.animation.addByPrefix('idle', 'idle', 12, true);
+			pauseBG.animation.play('idle');
+			pauseBG.scale.set(3.8, 3.8);
+			pauseBG.updateHitbox();
+		}
+		else
+		{
+			pauseBG.makeGraphic(FlxG.width, FlxG.height, FlxColor.BLACK);
+			backgroundAlpha = 0.6;
+		}
+
 		pauseBG.antialiasing = false;
 		pauseBG.scrollFactor.set();
-
+		pauseBG.alpha = 0;
 		add(pauseBG);
 
-		selectedArrow = new FlxSprite(0, 0);
-		selectedArrow.loadGraphic(Paths.image('pauseMenuEXE/selectedArrow'));
-
-		selectedArrow.scale.set(1.9, 1.8);
-		selectedArrow.updateHitbox();
-		selectedArrow.antialiasing = false;
-		selectedArrow.scrollFactor.set();
-
-		add(selectedArrow);
+		FlxTween.tween(pauseBG, {alpha: backgroundAlpha}, 0.2, {ease: FlxEase.quadOut});
 
 		pauseBAR = new FlxSprite(0, 0);
-		pauseBAR.loadGraphic(Paths.image('pauseMenuEXE/pauseBAR'));
 
-		pauseBAR.scale.set(3.3, 3.3);
-		pauseBAR.updateHitbox();
+		var barGraphic:FlxGraphic = loadSafe(['pauseMenuEXE/pauseBAR']);
+
+		if (barGraphic != null)
+		{
+			pauseBAR.loadGraphic(barGraphic);
+			pauseBAR.scale.set(3.3, 3.3);
+			pauseBAR.updateHitbox();
+		}
+		else
+		{
+			pauseBAR.makeGraphic(FlxG.width, 40, FlxColor.BLACK);
+		}
+
 		pauseBAR.antialiasing = false;
 		pauseBAR.scrollFactor.set();
-
+		pauseBAR.y = -pauseBAR.height - 10;
 		add(pauseBAR);
 
-		pauseBarFinalY = 0;
+		FlxTween.tween(pauseBAR, {y: 0}, 0.3, {ease: FlxEase.quadOut});
 
-		pauseBAR.y = -pauseBAR.height - 10;
+		selectedArrow = new FlxSprite(0, 0);
 
-		FlxTween.tween(pauseBAR, {y: pauseBarFinalY}, 0.3, {ease: FlxEase.quadOut});
+		var arrowGraphic:FlxGraphic = loadSafe(['pauseMenuEXE/selectedArrow']);
+
+		if (arrowGraphic != null)
+		{
+			selectedArrow.loadGraphic(arrowGraphic);
+			selectedArrow.scale.set(1.9, 1.8);
+			selectedArrow.updateHitbox();
+		}
+		else
+		{
+			selectedArrow.makeGraphic(20, 20, FlxColor.WHITE);
+		}
+
+		selectedArrow.antialiasing = false;
+		selectedArrow.scrollFactor.set();
+		add(selectedArrow);
+	}
+
+	function makeInfoText(x:Float, width:Float, size:Int, alignment:FlxTextAlign):FlxText
+	{
+		var text:FlxText = new FlxText(x, 0, width, '', size);
+		text.setFormat(Paths.font('vcr.ttf'), size, FlxColor.WHITE, alignment, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+		text.borderSize = 1.5;
+		text.scrollFactor.set();
+		add(text);
+		return text;
 	}
 
 	function createInformation():Void
 	{
-		practiceText = new FlxText(0, 0, 0, 'PRACTICE MODE', 32);
-		practiceText.setFormat(Paths.font('vcr.ttf'), 32, FlxColor.WHITE);
-		practiceText.scrollFactor.set();
-		practiceText.visible = PlayState.instance.practiceMode;
-
-		add(practiceText);
+		infoText = makeInfoText(16, FlxG.width - 340, 22, LEFT);
+		pageText = makeInfoText(FlxG.width - 316, 300, 22, RIGHT);
+		pageText.visible = false;
 	}
 
 	function createErrorText():Void
 	{
 		missingTextBG = new FlxSprite().makeGraphic(1, 1, FlxColor.BLACK);
-
 		missingTextBG.scale.set(FlxG.width, FlxG.height);
 		missingTextBG.updateHitbox();
 		missingTextBG.alpha = 0.6;
 		missingTextBG.visible = false;
 		missingTextBG.scrollFactor.set();
-
 		add(missingTextBG);
 
 		missingText = new FlxText(50, 0, FlxG.width - 100, '', 24);
 		missingText.setFormat(Paths.font('vcr.ttf'), 24, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
 		missingText.scrollFactor.set();
 		missingText.visible = false;
-
 		add(missingText);
 	}
 
-	function getPauseSong():String
+	function showError(message:String):Void
 	{
-		var formattedSongName:String = 'TooSlowPause';
+		missingText.text = message;
+		missingText.screenCenter(Y);
+		missingText.visible = true;
+		missingTextBG.visible = true;
 
-		if(songName != null)
-			formattedSongName = Paths.formatToSongPath(songName);
-
-		var formattedPauseMusic:String = Paths.formatToSongPath(ClientPrefs.data.pauseMusic);
-
-		if(formattedSongName == 'none')
-			return null;
-
-		if(formattedSongName != 'none' && formattedPauseMusic == 'none')
-			return null;
-
-		if(formattedSongName != '')
-			return formattedSongName;
-
-		return formattedPauseMusic;
+		bringErrorToFront();
+		playCancel();
 	}
 
-	function clearLetterArray(array:Array<FlxSprite>):Void
+	function hideError():Void
 	{
-		while(array.length > 0)
-		{
-			var sprite:FlxSprite = array.pop();
+		missingText.visible = false;
+		missingTextBG.visible = false;
+	}
 
-			if(sprite != null)
-			{
-				remove(sprite, true);
-				sprite.destroy();
-			}
+	function bringErrorToFront():Void
+	{
+		if (missingTextBG == null || missingText == null)
+			return;
+
+		remove(missingTextBG, true);
+		add(missingTextBG);
+
+		remove(missingText, true);
+		add(missingText);
+	}
+
+	function getSongTitle():String
+	{
+		if (PlayState.SONG == null || PlayState.SONG.song == null)
+			return '';
+
+		return PlayState.SONG.song.toUpperCase();
+	}
+
+	function getDifficultyName():String
+	{
+		try
+		{
+			return Std.string(Difficulty.getString()).toUpperCase();
+		}
+		catch (error:Dynamic)
+		{
+			return '';
 		}
 	}
 
-	function clearDigitArray(array:Array<FlxSprite>):Void
+	function getSongLength():Float
 	{
-		while(array.length > 0)
-		{
-			var sprite:FlxSprite = array.pop();
+		var music = FlxG.sound.music;
+		return music != null ? music.length : 0;
+	}
 
-			if(sprite != null)
-			{
-				remove(sprite, true);
-				sprite.destroy();
-			}
+	function updateInfo():Void
+	{
+		if (infoText == null)
+			return;
+
+		var lines:Array<String> = [];
+		var title:Array<String> = [];
+
+		if (getSongTitle() != '')
+			title.push(getSongTitle());
+
+		if (getDifficultyName() != '')
+			title.push(getDifficultyName());
+
+		if (title.length > 0)
+			lines.push(title.join(' - '));
+
+		lines.push('DEATHS: ' + PlayState.deathCounter);
+		lines.push('TIME: ' + formatTime(Conductor.songPosition) + ' / ' + formatTime(getSongLength()));
+
+		var flags:Array<String> = [];
+
+		if (isPractice())
+			flags.push('PRACTICE MODE');
+
+		if (isBotplay())
+			flags.push('BOTPLAY');
+
+		if (PlayState.chartingMode)
+			flags.push('CHARTING MODE');
+
+		if (flags.length > 0)
+			lines.push(flags.join('  |  '));
+
+		infoText.text = lines.join('\n');
+		infoText.y = FlxG.height - infoText.height - 14;
+
+		if (pageText != null)
+		{
+			pageText.visible = PlayState.chartingMode && !inDifficultyMenu;
+			pageText.text = '< PAGE ' + currentPage + '/' + totalPages + ' >  Q / E';
+			pageText.y = FlxG.height - pageText.height - 14;
 		}
 	}
 
-	function getLetterWidth(character:String):Float
+	function glyphPaths(char:String):Array<String>
 	{
-		var temp:FlxSprite = new FlxSprite();
+		var code:Null<Int> = char.charCodeAt(0);
 
-		temp.loadGraphic(Paths.image(letterPath + character));
-		temp.scale.set(letterScale, letterScale);
-		temp.updateHitbox();
+		if (code == null)
+			return [];
 
-		var width:Float = temp.width;
+		if (code >= 65 && code <= 90)
+			return [letterPath + char];
 
-		temp.destroy();
+		if (code >= 48 && code <= 57)
+			return [alternateNumberPath + char, numberPath + char];
 
-		return width;
+		if (char == ':')
+			return [alternateNumberPath + 'colon2', numberPath + 'colon3'];
+
+		if (char == '-')
+			return [numberPath + '-'];
+
+		return [];
 	}
 
-	function getTextWidth(text:String):Float
+	function digitPaths(char:String):Array<String>
 	{
+		var code:Null<Int> = char.charCodeAt(0);
+
+		if (code == null)
+			return [];
+
+		if (code >= 48 && code <= 57)
+			return [numberPath + char, alternateNumberPath + char];
+
+		if (char == ':')
+			return [numberPath + 'colon3', alternateNumberPath + 'colon2'];
+
+		return [];
+	}
+
+	function getGlyph(char:String):FlxGraphic
+	{
+		if (glyphCache.exists(char))
+			return glyphCache.get(char);
+
+		var graphic:FlxGraphic = loadSafe(glyphPaths(char));
+
+		glyphCache.set(char, graphic);
+		return graphic;
+	}
+
+	function getDigitGraphic(char:String):FlxGraphic
+	{
+		if (digitCache.exists(char))
+			return digitCache.get(char);
+
+		var graphic:FlxGraphic = loadSafe(digitPaths(char));
+
+		digitCache.set(char, graphic);
+		return graphic;
+	}
+
+	function getGlyphWidth(char:String):Float
+	{
+		if (char == ' ')
+			return SPACE_WIDTH * letterScale;
+
+		var graphic:FlxGraphic = getGlyph(char);
+
+		return graphic != null ? graphic.width * letterScale : SPACE_WIDTH * letterScale;
+	}
+
+	function buildText(text:String, centerX:Float, y:Float):PauseRow
+	{
+		text = text.toUpperCase();
+
+		var widths:Array<Float> = [];
 		var totalWidth:Float = 0;
 
-		text = text.toUpperCase();
-
-		for(i in 0...text.length)
+		for (i in 0...text.length)
 		{
-			var character:String = text.charAt(i);
-
-			if(character == ' ')
-				totalWidth += 16 * letterScale;
-			else
-				totalWidth += getLetterWidth(character);
+			var width:Float = getGlyphWidth(text.charAt(i));
+			widths.push(width);
+			totalWidth += width;
 		}
 
-		return totalWidth;
-	}
+		var left:Float = centerX - totalWidth / 2;
+		var offsetX:Float = left;
+		var height:Float = 0;
+		var sprites:Array<FlxSprite> = [];
 
-	function drawText(text:String, x:Float, y:Float, array:Array<FlxSprite>):Void
-	{
-		clearLetterArray(array);
-
-		text = text.toUpperCase();
-
-		var totalWidth:Float = getTextWidth(text);
-		var offsetX:Float = 0;
-
-		for(i in 0...text.length)
+		for (i in 0...text.length)
 		{
-			var character:String = text.charAt(i);
+			var char:String = text.charAt(i);
 
-			if(character == ' ')
+			if (char != ' ')
 			{
-				offsetX += 16 * letterScale;
+				var graphic:FlxGraphic = getGlyph(char);
+
+				if (graphic != null)
+				{
+					var letter:FlxSprite = new FlxSprite(offsetX, y);
+					letter.loadGraphic(graphic);
+					letter.scale.set(letterScale, letterScale);
+					letter.updateHitbox();
+					letter.antialiasing = false;
+					letter.scrollFactor.set();
+
+					add(letter);
+					sprites.push(letter);
+
+					if (letter.height > height)
+						height = letter.height;
+				}
 			}
-			else
-			{
-				var relativeOffset:Float = offsetX - totalWidth / 2;
 
-				var letter:FlxSprite = new FlxSprite(x + relativeOffset, y);
-
-				letter.loadGraphic(Paths.image(letterPath + character));
-				letter.scale.set(letterScale, letterScale);
-				letter.updateHitbox();
-
-				letter.antialiasing = false;
-				letter.scrollFactor.set();
-
-				add(letter);
-
-				array.push(letter);
-
-				offsetX += letter.width;
-			}
+			offsetX += widths[i];
 		}
+
+		return {
+			sprites: sprites,
+			left: left,
+			width: totalWidth,
+			y: y,
+			height: height > 0 ? height : 32
+		};
 	}
 
-	function getNumberPath(character:String):String
+	function buildDigits(value:String, x:Float, y:Float, target:Array<FlxSprite>):Void
 	{
-		if(character == ':')
-			return numberPath + 'colon3';
+		clearSprites(target);
 
-		if(character == '/')
-			return numberPath + 'slash';
+		var startX:Float = x - (value.length * digitSpacing) / 2;
 
-		return numberPath + character;
-	}
-
-	function setNumber(value:String, x:Float, y:Float, align:String, array:Array<FlxSprite>):Void
-	{
-		clearDigitArray(array);
-
-		var len:Int = value.length;
-		var totalWidth:Float = len * digitSpacing;
-		var startX:Float = x;
-
-		if(align == 'center')
-			startX = x - totalWidth / 2;
-		else if(align == 'right')
-			startX = x - totalWidth + 5;
-
-		for(i in 0...len)
+		for (i in 0...value.length)
 		{
-			var character:String = value.charAt(i);
+			var graphic:FlxGraphic = getDigitGraphic(value.charAt(i));
+
+			if (graphic == null)
+				continue;
 
 			var digit:FlxSprite = new FlxSprite(startX + i * digitSpacing, y);
-
-			digit.loadGraphic(Paths.image(getNumberPath(character)));
+			digit.loadGraphic(graphic);
 			digit.scale.set(digitScale, digitScale);
 			digit.updateHitbox();
-
 			digit.antialiasing = false;
 			digit.scrollFactor.set();
 
 			add(digit);
-
-			array.push(digit);
+			target.push(digit);
 		}
+	}
+
+	function clearSprites(array:Array<FlxSprite>):Void
+	{
+		while (array.length > 0)
+		{
+			var sprite:FlxSprite = array.pop();
+
+			if (sprite != null)
+			{
+				remove(sprite, true);
+				sprite.destroy();
+			}
+		}
+	}
+
+	function clearRows():Void
+	{
+		for (row in rows)
+			clearSprites(row.sprites);
+
+		rows = [];
+
+		clearSprites(skipTimeDigits);
+
+		skipTimeIndex = -1;
+		skipTimeShown = '';
 	}
 
 	function formatTime(time:Float):String
 	{
+		if (Math.isNaN(time) || time < 0)
+			time = 0;
+
 		var totalSeconds:Int = Math.floor(time / 1000);
 		var minutes:Int = Math.floor(totalSeconds / 60);
 		var seconds:Int = totalSeconds % 60;
 
-		var minuteText:String = Std.string(minutes);
-		var secondText:String = Std.string(seconds);
-
-		if(minutes < 10)
-			minuteText = '0' + minuteText;
-
-		if(seconds < 10)
-			secondText = '0' + secondText;
-
-		return minuteText + ':' + secondText;
+		return (minutes < 10 ? '0' : '') + minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
 	}
 
 	function getNormalLabel(option:String):String
 	{
-		switch(option)
+		switch (option)
 		{
-			case 'Resume':
-				return 'RESUME';
-
 			case 'Restart Song':
 				return 'RESTART';
 
-			case 'Change Difficulty':
-				return 'CHANGE DIFFICULTY';
-
-			case 'Quit':
-				return 'QUIT';
+			default:
+				return option.toUpperCase();
 		}
-
-		return option.toUpperCase();
 	}
 
 	function getChartLabel(option:String):String
 	{
-		switch(option)
+		switch (option)
 		{
 			case 'Leave Charting Mode':
 				return 'LEAVING CHARTING MODE';
 
-			case 'End Song':
-				return 'END SONG';
-
 			case 'Toggle Practice Mode':
-				if(PlayState.instance.practiceMode)
-					return 'PRACTICE MODE ON';
-
-				return 'TOGGLE PRACTICE MODE';
+				return isPractice() ? 'PRACTICE MODE ON' : 'TOGGLE PRACTICE MODE';
 
 			case 'Toggle Botplay':
-				if(PlayState.instance.cpuControlled)
-					return 'BOTPLAY ON';
+				return isBotplay() ? 'BOTPLAY ON' : 'TOGGLE BOTPLAY';
 
-				return 'TOGGLE BOTPLAY';
-
-			case 'Skip Time':
-				return 'SKIP TIME /';
+			default:
+				return option.toUpperCase();
 		}
-
-		return option.toUpperCase();
 	}
 
-	function getOptionY(index:Int):Float
+	function getLabel(option:String):String
 	{
-		if(currentPage == 2)
-		{
-			if(index >= 0 && index < chartY.length)
-				return chartY[index];
+		if (inDifficultyMenu)
+			return option.toUpperCase();
 
-			return chartY[chartY.length - 1];
-		}
+		if (currentPage == 2)
+			return getChartLabel(option);
 
-		if(index >= 0 && index < normalY.length)
-			return normalY[index];
-
-		return normalY[normalY.length - 1];
+		return getNormalLabel(option);
 	}
 
-	function getArrowY(index:Int):Float
+	function getRowY(index:Int, count:Int):Float
 	{
-		if(currentPage == 2)
-		{
-			if(index >= 0 && index < chartArrowY.length)
-				return chartArrowY[index];
+		var table:Array<Float> = (currentPage == 2 && !inDifficultyMenu) ? chartY : normalY;
 
-			return chartArrowY[chartArrowY.length - 1];
-		}
+		if (count <= table.length)
+			return table[index];
 
-		if(index >= 0 && index < normalArrowY.length)
-			return normalArrowY[index];
+		var top:Float = table[0];
+		var bottom:Float = FlxG.height - 120;
 
-		return normalArrowY[normalArrowY.length - 1];
+		return top + index * ((bottom - top) / (count - 1));
 	}
 
-  function getArrowX(index:Int):Float
-  {
-  	if(currentPage == 1)
-  	{
-  		if(index >= 0 && index < menuItems.length)
-  		{
-  			if(menuItems[index] == 'Change Difficulty')
-  				return changeDifficultyArrowX;
-  		}
-  	}
-
-  	if(currentPage == 2)
-  	{
-  		if(index >= 0 && index < chartArrowX.length)
-  			return chartArrowX[index];
-  	}
-
-  	return optionX - selectedArrow.width - 122;
-  }
-
-	function drawSkipTime(index:Int):Void
+	function buildSkipTimeRow(y:Float):PauseRow
 	{
-		var y:Float = getOptionY(index);
+		var row:PauseRow = buildText('SKIP TIME', skipLabelX, y);
 
-		drawText('SKIP TIME /', optionX - 100, y, skipTimeLetters);
-		setNumber(formatTime(curTime), optionX + 170, y + 3, 'center', skipTimeDigits);
+		skipTimeShown = formatTime(curTime);
+		buildDigits(skipTimeShown, skipDigitsX, y + 3, skipTimeDigits);
+
+		var digitsWidth:Float = skipTimeShown.length * digitSpacing;
+		var digitsLeft:Float = skipDigitsX - digitsWidth / 2;
+		var left:Float = Math.min(row.left, digitsLeft);
+		var right:Float = Math.max(row.left + row.width, digitsLeft + digitsWidth);
+
+		row.left = left;
+		row.width = right - left;
+
+		return row;
 	}
 
 	function regenMenu():Void
 	{
-		clearLetterArray(letterSprites);
-		clearDigitArray(digitSprites);
-		clearLetterArray(skipTimeLetters);
-		clearDigitArray(skipTimeDigits);
+		clearRows();
 
-		var index:Int = 0;
+		var count:Int = menuItems.length;
 
-		for(option in menuItems)
+		for (i in 0...count)
 		{
-			if(option == 'Skip Time')
+			var y:Float = getRowY(i, count);
+
+			if (menuItems[i] == 'Skip Time' && !inDifficultyMenu)
 			{
-				drawSkipTime(index);
+				skipTimeIndex = i;
+				rows.push(buildSkipTimeRow(y));
 			}
 			else
 			{
-				var label:String;
-
-				if(currentPage == 2)
-					label = getChartLabel(option);
-				else
-					label = getNormalLabel(option);
-
-				var currentLetters:Array<FlxSprite> = [];
-
-				drawText(label, optionX, getOptionY(index), currentLetters);
-
-				for(sprite in currentLetters)
-					letterSprites.push(sprite);
+				rows.push(buildText(getLabel(menuItems[i]), optionX, y));
 			}
-
-			index++;
 		}
 
-		updateArrow();
+		curSelected = clampIndex(curSelected);
+
+		applyRowStyles();
+		updateArrowTarget();
+		updateInfo();
+		bringErrorToFront();
 	}
 
-	function updateArrow():Void
+	function applyRowStyles():Void
 	{
-		if(selectedArrow == null)
+		for (i in 0...rows.length)
+		{
+			var alpha:Float = i == curSelected ? 1 : DIM_ALPHA;
+
+			for (sprite in rows[i].sprites)
+				sprite.alpha = alpha;
+
+			if (i == skipTimeIndex)
+			{
+				for (sprite in skipTimeDigits)
+					sprite.alpha = alpha;
+			}
+		}
+	}
+
+	function updateArrowTarget():Void
+	{
+		if (selectedArrow == null || rows.length == 0)
 			return;
 
-		if(menuItems.length == 0)
+		var row:PauseRow = rows[clampIndex(curSelected)];
+		var defaultX:Float = optionX - selectedArrow.width - ARROW_COLUMN_OFFSET;
+
+		arrowTargetX = Math.min(defaultX, row.left - selectedArrow.width - ARROW_GAP);
+		arrowTargetY = row.y + (row.height - selectedArrow.height) / 2;
+	}
+
+	function snapArrow():Void
+	{
+		if (selectedArrow == null)
 			return;
 
-		var index:Int = curSelected;
+		updateArrowTarget();
 
-		if(index < 0)
-			index = 0;
+		selectedArrow.x = arrowTargetX;
+		selectedArrow.y = arrowTargetY;
+	}
 
-		if(index >= menuItems.length)
-			index = menuItems.length - 1;
+	function updateArrow(elapsed:Float):Void
+	{
+		if (selectedArrow == null)
+			return;
 
-		selectedArrow.x = getArrowX(index);
-		selectedArrow.y = getArrowY(index);
+		var ratio:Float = FlxMath.bound(elapsed * ARROW_SPEED, 0, 1);
+
+		selectedArrow.x = FlxMath.lerp(selectedArrow.x, arrowTargetX, ratio);
+		selectedArrow.y = FlxMath.lerp(selectedArrow.y, arrowTargetY, ratio);
+	}
+
+	function setSelection(index:Int, ?silent:Bool = false):Void
+	{
+		if (rows.length == 0)
+			return;
+
+		curSelected = clampIndex(index);
+
+		if (isSkipSelected())
+		{
+			curTime = Math.max(0, Conductor.songPosition);
+			refreshSkipTime();
+		}
+
+		applyRowStyles();
+		updateArrowTarget();
+
+		if (!silent)
+			playScroll();
 	}
 
 	function changeSelection(change:Int = 0):Void
 	{
-		if(menuItems.length == 0)
+		if (rows.length == 0)
 			return;
 
-		curSelected += change;
+		var next:Int = curSelected + change;
 
-		if(curSelected < 0)
-			curSelected = menuItems.length - 1;
+		if (next < 0)
+			next = rows.length - 1;
 
-		if(curSelected >= menuItems.length)
-			curSelected = 0;
+		if (next >= rows.length)
+			next = 0;
 
-		if(menuItems[curSelected] == 'Skip Time')
-		{
-			curTime = Math.max(0, Conductor.songPosition);
-			updateSkipTimeText();
-		}
-
-		updateArrow();
-
-		FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
+		setSelection(next);
 	}
 
-	function updateSkipTimeText():Void
+	function refreshSkipTime():Void
 	{
-		clearLetterArray(skipTimeLetters);
-		clearDigitArray(skipTimeDigits);
-
-		if(menuItems.length == 0)
+		if (skipTimeIndex < 0 || skipTimeIndex >= rows.length)
 			return;
 
-		if(menuItems[curSelected] != 'Skip Time')
+		var text:String = formatTime(curTime);
+
+		if (text == skipTimeShown)
 			return;
 
-		var y:Float = getOptionY(curSelected);
+		skipTimeShown = text;
 
-		drawText('SKIP TIME /', optionX - 100, y, skipTimeLetters);
-		setNumber(formatTime(curTime), optionX + 170, y + 3, 'center', skipTimeDigits);
+		buildDigits(text, skipDigitsX, rows[skipTimeIndex].y + 3, skipTimeDigits);
+		applyRowStyles();
 	}
 
-	function changeSkipTime(amount:Int):Void
+	function changeSkipTime(amount:Float):Void
 	{
 		curTime += amount;
 
-		if(curTime < 0)
+		if (curTime < 0)
 			curTime = 0;
 
-		var songLength:Float = FlxG.sound.music.length;
+		var songLength:Float = getSongLength();
 
-		if(songLength > 0 && curTime > songLength)
+		if (songLength > 0 && curTime > songLength)
 			curTime = songLength;
 
-		updateSkipTimeText();
+		refreshSkipTime();
 	}
 
-	function handleDifficulty():Void
+	function wrapSkipTime():Void
 	{
-		if(!inDifficultyMenu)
+		var songLength:Float = getSongLength();
+
+		if (songLength <= 0)
+		{
+			curTime = Math.max(0, curTime);
+			return;
+		}
+
+		if (curTime >= songLength)
+			curTime -= songLength;
+		else if (curTime < 0)
+			curTime += songLength;
+
+		curTime = FlxMath.bound(curTime, 0, songLength);
+	}
+
+	function openDifficultyMenu():Void
+	{
+		returnIndex = curSelected;
+		inDifficultyMenu = true;
+		menuItems = difficultyChoices;
+
+		curSelected = Std.int(FlxMath.bound(PlayState.storyDifficulty, 0, difficultyChoices.length - 2));
+
+		regenMenu();
+		snapArrow();
+		playConfirm();
+	}
+
+	function leaveDifficultyMenu():Void
+	{
+		inDifficultyMenu = false;
+		currentPage = 1;
+
+		setupPage();
+
+		curSelected = Std.int(FlxMath.bound(returnIndex, 0, menuItems.length - 1));
+
+		regenMenu();
+		snapArrow();
+	}
+
+	function chooseDifficulty():Void
+	{
+		if (PlayState.SONG == null || PlayState.SONG.song == null)
 			return;
 
+		var previousSong = PlayState.SONG;
 		var songLowercase:String = Paths.formatToSongPath(PlayState.SONG.song);
-		var poop:String = Highscore.formatSong(songLowercase, curSelected);
+		var chart:String = Highscore.formatSong(songLowercase, curSelected);
 
 		try
 		{
-			if(curSelected < difficultyChoices.length - 1)
-			{
-				Song.loadFromJson(poop, songLowercase);
+			var loaded = Song.loadFromJson(chart, songLowercase);
 
-				PlayState.storyDifficulty = curSelected;
+			if (loaded == null)
+				throw new haxe.Exception('Chart not found: ' + chart);
 
-				MusicBeatState.resetState();
+			PlayState.storyDifficulty = curSelected;
 
+			MusicBeatState.resetState();
+
+			if (FlxG.sound.music != null)
 				FlxG.sound.music.volume = 0;
 
-				PlayState.changedDifficulty = true;
-				PlayState.chartingMode = false;
-
-				return;
-			}
+			PlayState.changedDifficulty = true;
+			PlayState.chartingMode = false;
 		}
-		catch(e:haxe.Exception)
+		catch (e:haxe.Exception)
 		{
+			PlayState.SONG = previousSong;
+
 			trace('ERROR! ${e.message}');
 
 			var errorStr:String = e.message;
 
-			if(errorStr.startsWith('[lime.utils.Assets] ERROR:'))
-				errorStr = 'Missing file: ' + errorStr.substring(errorStr.indexOf(songLowercase), errorStr.length - 1);
+			if (errorStr.startsWith('[lime.utils.Assets] ERROR:'))
+			{
+				var start:Int = errorStr.indexOf(songLowercase);
+				errorStr = 'Missing file: ' + (start >= 0 ? errorStr.substring(start, errorStr.length - 1) : errorStr);
+			}
 			else
 				errorStr += '\n\n' + e.stack;
 
-			missingText.text = 'ERROR WHILE LOADING CHART:\n' + errorStr;
-			missingText.screenCenter(Y);
-			missingText.visible = true;
-			missingTextBG.visible = true;
-
-			FlxG.sound.play(Paths.sound('cancelMenu'));
-
-			return;
+			showError('ERROR WHILE LOADING CHART:\n' + errorStr);
 		}
-
-		currentPage = 1;
-		menuItems = menuItemsOG.copy();
-		inDifficultyMenu = false;
-
-		regenMenu();
 	}
 
-	function selectCurrentOption():Void
+	function goBack():Void
 	{
-		if(inDifficultyMenu)
+		if (inDifficultyMenu)
 		{
-			if(curSelected >= difficultyChoices.length - 1)
+			leaveDifficultyMenu();
+			playCancel();
+		}
+		else
+		{
+			close();
+		}
+	}
+
+	function acceptSelection():Void
+	{
+		if (menuItems.length == 0 || curSelected < 0 || curSelected >= menuItems.length)
+			return;
+
+		if (inDifficultyMenu)
+		{
+			if (curSelected >= difficultyChoices.length - 1)
 			{
-				menuItems = menuItemsOG.copy();
-				inDifficultyMenu = false;
-				curSelected = 0;
-				currentPage = 1;
-
-				regenMenu();
-
-				FlxG.sound.play(Paths.sound('cancelMenu'));
-
+				leaveDifficultyMenu();
+				playCancel();
 				return;
 			}
 
-			handleDifficulty();
-
+			playConfirm();
+			chooseDifficulty();
 			return;
 		}
 
-		if(menuItems.length == 0)
-			return;
-
-		var selected:String = menuItems[curSelected];
-
-		switch(selected)
+		switch (menuItems[curSelected])
 		{
 			case 'Resume':
 				close();
@@ -752,11 +1059,7 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 				restartSong(false);
 
 			case 'Change Difficulty':
-				menuItems = difficultyChoices;
-				inDifficultyMenu = true;
-				curSelected = 0;
-
-				regenMenu();
+				openDifficultyMenu();
 
 			case 'Quit':
 				exitToDataSelect();
@@ -766,6 +1069,9 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 				close();
 
 			case 'End Song':
+				if (!inSong())
+					return;
+
 				close();
 
 				PlayState.instance.notes.clear();
@@ -774,34 +1080,50 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 				PlayState.instance.finishSong(true);
 
 			case 'Toggle Practice Mode':
+				if (!inSong())
+					return;
+
 				PlayState.instance.practiceMode = !PlayState.instance.practiceMode;
 				PlayState.changedDifficulty = true;
 
+				playConfirm();
 				regenMenu();
 
 			case 'Toggle Botplay':
+				if (!inSong())
+					return;
+
 				PlayState.instance.cpuControlled = !PlayState.instance.cpuControlled;
 				PlayState.changedDifficulty = true;
 
+				playConfirm();
 				regenMenu();
 
 			case 'Skip Time':
-				if(curTime < Conductor.songPosition)
-				{
-					PlayState.startOnTime = curTime;
+				applySkipTime();
+		}
+	}
 
-					restartSong(true);
-				}
-				else
-				{
-					if(curTime != Conductor.songPosition)
-					{
-						PlayState.instance.clearNotesBefore(curTime);
-						PlayState.instance.setSongTime(curTime);
-					}
+	function applySkipTime():Void
+	{
+		if (!inSong())
+			return;
 
-					close();
-				}
+		if (curTime < Conductor.songPosition)
+		{
+			PlayState.startOnTime = curTime;
+
+			restartSong(true);
+		}
+		else
+		{
+			if (curTime != Conductor.songPosition)
+			{
+				PlayState.instance.clearNotesBefore(curTime);
+				PlayState.instance.setSongTime(curTime);
+			}
+
+			close();
 		}
 	}
 
@@ -810,7 +1132,8 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 		PlayState.deathCounter = 0;
 		PlayState.seenCutscene = false;
 
-		PlayState.instance.canResync = false;
+		if (inSong())
+			PlayState.instance.canResync = false;
 
 		Mods.loadTopMod();
 
@@ -824,12 +1147,18 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 
 	public static function restartSong(noTrans:Bool = false):Void
 	{
+		if (PlayState.instance == null)
+			return;
+
 		PlayState.instance.paused = true;
 
-		FlxG.sound.music.volume = 0;
-		PlayState.instance.vocals.volume = 0;
+		if (FlxG.sound.music != null)
+			FlxG.sound.music.volume = 0;
 
-		if(noTrans)
+		if (PlayState.instance.vocals != null)
+			PlayState.instance.vocals.volume = 0;
+
+		if (noTrans)
 		{
 			FlxTransitionableState.skipNextTransIn = true;
 			FlxTransitionableState.skipNextTransOut = true;
@@ -838,132 +1167,238 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 		MusicBeatState.resetState();
 	}
 
+	function reloadAll():Void
+	{
+		FlxTransitionableState.skipNextTransIn = true;
+		FlxTransitionableState.skipNextTransOut = true;
+
+		PlayState.nextReloadAll = true;
+
+		MusicBeatState.resetState();
+	}
+
+	function updatePageInput():Bool
+	{
+		var left:Bool = FlxG.keys.justPressed.Q;
+		var right:Bool = FlxG.keys.justPressed.E;
+
+		if (!isSkipSelected())
+		{
+			left = left || controls.UI_LEFT_P || MobileControls.leftJustPressed;
+			right = right || controls.UI_RIGHT_P || MobileControls.rightJustPressed;
+		}
+
+		if (left)
+		{
+			changePage(-1);
+			return true;
+		}
+
+		if (right)
+		{
+			changePage(1);
+			return true;
+		}
+
+		return false;
+	}
+
+	function updateNavigation(elapsed:Float):Void
+	{
+		if (controls.UI_UP_P || MobileControls.upJustPressed)
+		{
+			changeSelection(-1);
+			navHold = 0;
+			navTick = 0;
+		}
+		else if (controls.UI_DOWN_P || MobileControls.downJustPressed)
+		{
+			changeSelection(1);
+			navHold = 0;
+			navTick = 0;
+		}
+		else if (controls.UI_UP || controls.UI_DOWN)
+		{
+			navHold += elapsed;
+
+			if (navHold > NAV_HOLD_DELAY)
+			{
+				navTick += elapsed;
+
+				var direction:Int = controls.UI_UP ? -1 : 1;
+
+				while (navTick >= NAV_HOLD_INTERVAL)
+				{
+					navTick -= NAV_HOLD_INTERVAL;
+					changeSelection(direction);
+				}
+			}
+		}
+		else
+		{
+			navHold = 0;
+			navTick = 0;
+		}
+	}
+
+	function updateSkipTimeInput(elapsed:Float):Void
+	{
+		var left:Bool = controls.UI_LEFT_P || MobileControls.leftJustPressed;
+		var right:Bool = controls.UI_RIGHT_P || MobileControls.rightJustPressed;
+
+		if (left || right)
+		{
+			playScroll();
+			changeSkipTime(left ? -SKIP_STEP : SKIP_STEP);
+			holdTime = 0;
+		}
+		else if (controls.UI_LEFT || controls.UI_RIGHT)
+		{
+			holdTime += elapsed;
+
+			if (holdTime > SKIP_HOLD_DELAY)
+			{
+				curTime += SKIP_HOLD_SPEED * elapsed * (controls.UI_LEFT ? -1 : 1);
+
+				wrapSkipTime();
+				refreshSkipTime();
+			}
+		}
+		else
+		{
+			holdTime = 0;
+		}
+	}
+
+	#if !mobile
+	function getMouseRow():Int
+	{
+		var point:FlxPoint = FlxG.mouse.getScreenPosition(cameras[0]);
+		var mouseX:Float = point.x;
+		var mouseY:Float = point.y;
+
+		point.put();
+
+		for (i in 0...rows.length)
+		{
+			var row:PauseRow = rows[i];
+
+			if (mouseX >= row.left - 40 && mouseX <= row.left + row.width + 40 && mouseY >= row.y - 10 && mouseY <= row.y + row.height + 10)
+				return i;
+		}
+
+		return -1;
+	}
+
+	function updateMouse():Void
+	{
+		if (FlxG.mouse.wheel != 0)
+		{
+			changeSelection(-FlxG.mouse.wheel);
+			return;
+		}
+
+		if (!FlxG.mouse.justMoved && !FlxG.mouse.justPressed)
+			return;
+
+		var hovered:Int = getMouseRow();
+
+		if (hovered < 0)
+			return;
+
+		if (hovered != curSelected)
+			setSelection(hovered);
+
+		if (FlxG.mouse.justPressed)
+			acceptSelection();
+	}
+	#end
+
+	function canAccept():Bool
+	{
+		if (!(controls.ACCEPT || MobileControls.aJustPressed))
+			return false;
+
+		return cantUnpause <= 0 || !controls.controllerMode || MobileControls.aJustPressed;
+	}
+
 	override function update(elapsed:Float):Void
 	{
 		cantUnpause -= elapsed;
 
-		if(pauseMusic != null && pauseMusic.volume < 0.5)
-			pauseMusic.volume += 0.01 * elapsed;
+		updatePauseMusic(elapsed);
 
-		#if android
 		MobileControls.update();
-		#end
 
 		super.update(elapsed);
 
-		if(controls.BACK || #if android MobileControls.bJustPressed #else false #end)
+		updateArrow(elapsed);
+
+		if (missingTextBG != null && missingTextBG.visible)
 		{
-			if(inDifficultyMenu)
-			{
-				menuItems = menuItemsOG.copy();
-				inDifficultyMenu = false;
-				curSelected = 0;
-				currentPage = 1;
-
-				regenMenu();
-
-				FlxG.sound.play(Paths.sound('cancelMenu'));
-			}
-			else
-			{
-				close();
-			}
+			if (controls.ACCEPT || controls.BACK || MobileControls.aJustPressed || MobileControls.bJustPressed)
+				hideError();
 
 			return;
 		}
 
-		if(FlxG.keys.justPressed.F5)
+		if (controls.BACK || MobileControls.bJustPressed)
 		{
-			FlxTransitionableState.skipNextTransIn = true;
-			FlxTransitionableState.skipNextTransOut = true;
-
-			PlayState.nextReloadAll = true;
-
-			MusicBeatState.resetState();
-
+			goBack();
 			return;
 		}
 
-		if(!inDifficultyMenu && PlayState.chartingMode)
+		if (FlxG.keys.justPressed.F5)
 		{
-			if(controls.UI_LEFT_P)
-			{
-				changePage(-1);
-				return;
-			}
-
-			if(controls.UI_RIGHT_P)
-			{
-				changePage(1);
-				return;
-			}
+			reloadAll();
+			return;
 		}
 
-		if(controls.UI_UP_P #if android || MobileControls.upJustPressed #end)
-			changeSelection(-1);
+		if (!inDifficultyMenu && PlayState.chartingMode && updatePageInput())
+			return;
 
-		if(controls.UI_DOWN_P #if android || MobileControls.downJustPressed #end)
-			changeSelection(1);
+		updateNavigation(elapsed);
 
-		if(menuItems.length > 0 && menuItems[curSelected] == 'Skip Time')
-		{
-			if(controls.UI_LEFT_P)
-			{
-				FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
+		if (isSkipSelected())
+			updateSkipTimeInput(elapsed);
 
-				changeSkipTime(-1000);
+		#if !mobile
+		updateMouse();
+		#end
 
-				holdTime = 0;
-			}
-
-			if(controls.UI_RIGHT_P)
-			{
-				FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
-
-				changeSkipTime(1000);
-
-				holdTime = 0;
-			}
-
-			if(controls.UI_LEFT || controls.UI_RIGHT)
-			{
-				holdTime += elapsed;
-
-				if(holdTime > 0.5)
-					curTime += 45000 * elapsed * (controls.UI_LEFT ? -1 : 1);
-
-				var songLength:Float = FlxG.sound.music.length;
-
-				if(songLength > 0 && curTime >= songLength)
-					curTime -= songLength;
-				else if(curTime < 0 && songLength > 0)
-					curTime += songLength;
-
-				updateSkipTimeText();
-			}
-		}
-
-		if((controls.ACCEPT #if android || MobileControls.aJustPressed #end) && (cantUnpause <= 0 || !controls.controllerMode || #if android MobileControls.aJustPressed #else false #end))
-			selectCurrentOption();
+		if (canAccept())
+			acceptSelection();
 	}
 
 	override function destroy():Void
 	{
-		#if android
-		if(PlayState.instance != null)
+		if (pauseBG != null)
+			FlxTween.cancelTweensOf(pauseBG);
+
+		if (pauseBAR != null)
+			FlxTween.cancelTweensOf(pauseBAR);
+
+		if (PlayState.instance != null)
 		{
 			MobileControls.addToState(PlayState.instance);
 			MobileControls.setVisible(true);
 		}
+
+		if (pauseMusic != null)
+		{
+			FlxG.sound.list.remove(pauseMusic, true);
+			pauseMusic.destroy();
+			pauseMusic = null;
+		}
+
+		#if !mobile
+		FlxG.mouse.visible = previousMouseVisible;
 		#end
 
-		if(pauseMusic != null)
-			pauseMusic.destroy();
+		clearRows();
 
-		clearLetterArray(letterSprites);
-		clearDigitArray(digitSprites);
-		clearLetterArray(skipTimeLetters);
-		clearDigitArray(skipTimeDigits);
+		glyphCache.clear();
+		digitCache.clear();
 
 		super.destroy();
 	}

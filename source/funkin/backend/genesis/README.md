@@ -1,19 +1,27 @@
 # backend/genesis
 
-Modulos de referencia do hardware do Sega Mega Drive / Genesis.
-Nenhum deles depende de outros arquivos do projeto (exceto GenesisPad, que usa `FlxG.keys`).
+Small helper classes based on how the Sega Mega Drive / Genesis hardware works. It's not an emulator and nothing in the game uses these yet, you just call them where you need them.
 
-| Pasta | Arquivo | Funcao |
-|---|---|---|
-| (raiz) | `GenesisSpecs` | Clocks, resolucoes, memorias, limites de sprite, audio |
-| `palette/` | `GenesisColor` | Cor de 9 bits, niveis reais do DAC (normal/shadow/highlight) |
-| `palette/` | `GenesisPalette` | CRAM 4x16, ajuste de imagem para a paleta |
-| `video/` | `VDPTiming` | Linhas, quadro, VBlank |
-| `video/` | `FramePacer` | Passo fixo de 59.92 Hz / 49.70 Hz |
-| `video/` | `SpriteLimiter` | Limites de sprites por quadro e por linha |
-| `region/` | `GenesisRegion` | NTSC-J / NTSC-U / PAL, registrador de versao |
-| `rom/` | `GenesisRomHeader` | Cabecalho da ROM e checksum |
-| `memory/` | `GenesisMemoryMap` | Mapa de enderecos do 68000 |
-| `input/` | `GenesisPad` | Controle de 3/6 botoes |
+Everything here is standalone except `GenesisPad`, which reads keys through `FlxG.keys`.
 
-Copie a pasta para `source/funkin/backend/genesis/` (o pacote e `backend.genesis`).
+## What's in here
+
+- `GenesisSpecs` - clock speeds, resolutions, memory sizes, sprite limits, audio channels
+- `palette/GenesisColor` - 9-bit color and the real DAC levels (normal, shadow, highlight)
+- `palette/GenesisPalette` - CRAM with 4 lines of 16 colors, plus fitting an image to a palette line
+- `video/VDPTiming` - scanlines, frame length, VBlank
+- `video/FramePacer` - fixed timestep at ~59.92 Hz (NTSC) or ~49.70 Hz (PAL)
+- `video/SpriteLimiter` - checks sprites against the per-frame and per-line limits
+- `region/GenesisRegion` - NTSC-J, NTSC-U, PAL and the version register
+- `rom/GenesisRomHeader` - reads the ROM header and checks the checksum
+- `memory/GenesisMemoryMap` - 68000 address map
+- `input/GenesisPad` - 3 and 6 button pad
+
+## Install
+
+Put the folder in `source/funkin/backend/genesis/`. The package is `backend.genesis`, so it has to be there or the imports won't resolve.
+
+## Known gaps
+
+- `.smd` ROMs are detected but not deinterleaved
+- The region field parser guesses between the old letter format (J/U/E) and the hex bitmask, so a lone `E` is read as Europe

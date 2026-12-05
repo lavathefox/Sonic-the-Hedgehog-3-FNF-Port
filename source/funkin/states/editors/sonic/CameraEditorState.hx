@@ -12,10 +12,14 @@ import haxe.io.Path;
 import openfl.geom.Rectangle;
 import flixel.graphics.FlxGraphic;
 import flixel.graphics.frames.FlxAtlasFrames;
+#if FLX_TOUCH
+import flixel.input.touch.FlxTouch;
+#end
 #if sys
 import sys.FileSystem;
 import sys.io.File;
 #end
+import backend.Sonic3Storage;
 import states.editors.content.FileDialogHandler;
 import states.editors.content.Prompt;
 
@@ -148,6 +152,14 @@ typedef CamValue =
 	var angle:Float;
 }
 
+typedef TBtn =
+{
+	var l:String;
+	var x:Int;
+	var w:Int;
+	var cb:Void->Void;
+}
+
 class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.PsychUIEvent
 {
 	static inline var PX:Int = 20;
@@ -168,12 +180,19 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	static inline var CURVE_H:Int = 38;
 	static inline var TL_H:Int = 258;
 
+	static inline var BTN_H:Int = 30;
 	static inline var MENU_W:Int = 80;
 	static inline var DROP_W:Int = 270;
 
+	static inline var KL_ROWS:Int = 13;
+	static inline var KL_ROW_H:Int = 24;
+	static inline var KL_Y0:Int = 28;
+
+	static inline var AUTOSAVE_EVERY:Float = 45;
+
 	static final EASES:Array<String> = [
-		'linear', 'quadIn', 'quadOut', 'quadInOut', 'cubeIn', 'cubeOut', 'cubeInOut', 'sineIn', 'sineOut', 'sineInOut', 'expoOut', 'backOut', 'elasticOut',
-		'bounceOut', 'CUT'
+		'linear', 'quadIn', 'quadOut', 'quadInOut', 'cubeIn', 'cubeOut', 'cubeInOut', 'quartIn', 'quartOut', 'sineIn', 'sineOut', 'sineInOut', 'circIn',
+		'circOut', 'expoIn', 'expoOut', 'backIn', 'backOut', 'elasticOut', 'bounceOut', 'smoothStep', 'CUT'
 	];
 	static final FOCUS:Array<String> = ['free', 'bf', 'dad', 'gf'];
 	static final LANES:Array<String> = ['Cam X', 'Cam Y', 'Zoom', 'Angle'];
@@ -181,8 +200,41 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	static final NOTE_DIM:Array<Int> = [0xFF006A88, 0xFF8A2036, 0xFF8A7500];
 	static final SING_DIRS:Array<String> = ['LEFT', 'DOWN', 'UP', 'RIGHT'];
 	static final CHAR_KEYS:Array<String> = ['BF', 'DAD', 'GF'];
+	static final SPEEDS:Array<Float> = [0.5, 1.0, 1.5];
 
 	static inline var NO_CHART_TEXT:String = 'No chart loaded.\nUse "Open Chart..." to load a Psych .json chart.';
+
+	static function eQuartIn(t:Float):Float
+		return t * t * t * t;
+
+	static function eQuartOut(t:Float):Float
+	{
+		var u:Float = 1 - t;
+		return 1 - u * u * u * u;
+	}
+
+	static function eCircIn(t:Float):Float
+		return 1 - Math.sqrt(Math.max(0, 1 - t * t));
+
+	static function eCircOut(t:Float):Float
+	{
+		var u:Float = t - 1;
+		return Math.sqrt(Math.max(0, 1 - u * u));
+	}
+
+	static function eExpoIn(t:Float):Float
+		return t <= 0 ? 0 : Math.pow(2, 10 * (t - 1));
+
+	static function eBackIn(t:Float):Float
+		return t * t * (2.70158 * t - 1.70158);
+
+	static function eSmooth(t:Float):Float
+		return t * t * (3 - 2 * t);
+
+	var touchMode:Bool = #if mobile true #else false #end;
+	var nativeDialogs:Bool = #if (desktop || html5) true #else false #end;
+	var menuH:Int = 24;
+	var rowH:Int = 22;
 
 	var bfPos:Array<Float> = [880, 400];
 	var dadPos:Array<Float> = [360, 400];
@@ -217,8 +269,9 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	var keys:Array<CamKey> = [];
 	var sel:Int = -1;
+	var clip:CamKey = null;
 	var unsaved:Bool = false;
-	var askEnabled:Bool = true;
+	var askEnabled:Bool = false;
 	var undoStack:Array<String> = [];
 	var redoStack:Array<String> = [];
 
@@ -231,6 +284,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var sections:Array<CamSection> = [];
 	var beats:Array<Float> = [];
 	var songLen:Float = 120;
+	var lastChartDir:String = '';
 
 	var inst:FlxSound;
 	var voices:FlxSound;
@@ -242,6 +296,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var overlayCam:FlxCamera;
 	var hud:FlxText;
 	var safeFrame:FlxSprite;
+	var thirds:FlxSprite;
 	var statusText:FlxText;
 	var timeText:FlxText;
 
@@ -259,11 +314,14 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var showBeats:Bool = true;
 	var showSections:Bool = true;
 	var showSafe:Bool = true;
+	var showThirds:Bool = false;
 	var followHead:Bool = true;
 
 	var fileDialog:FileDialogHandler;
+	var browser:CamFileBrowser;
 	var uiBox:PsychUIBox;
 	var transportGroup:FlxGroup;
+	var speedBtns:Array<CamBtn> = [];
 	var stTime:PsychUINumericStepper;
 	var stX:PsychUINumericStepper;
 	var stY:PsychUINumericStepper;
@@ -271,10 +329,19 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var stAngle:PsychUINumericStepper;
 	var ddEase:PsychUIDropDownMenu;
 	var ddFocus:PsychUIDropDownMenu;
+	var easeSpr:FlxSprite;
 	var chartInfo:FlxText;
 	var loading:Bool = false;
 
-	var menuNames:Array<String> = ['File', 'Edit', 'View', 'Playback', 'Help'];
+	var keyRows:Array<FlxText> = [];
+	var keyHL:FlxSprite;
+	var keyOff:Int = 0;
+	var klPress:Bool = false;
+	var klDrag:Bool = false;
+	var klY:Float = 0;
+	var klStartOff:Int = 0;
+
+	var menuNames:Array<String> = ['File', 'Edit', 'View', 'Playback', 'Tools', 'Help'];
 	var menuX:Array<Float> = [];
 	var openMenu:Int = -1;
 	var dropItems:Array<CamMenuItem> = [];
@@ -299,6 +366,13 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var commitTimer:Float = 0;
 	var editSnapped:Bool = false;
 
+	var gesture:Bool = false;
+	var pinchDist:Float = -1;
+	var pinchTarget:Int = 0;
+	var pinchMidX:Float = 0;
+	var autoTimer:Float = 0;
+	var uiErrorShown:Bool = false;
+
 	override function create()
 	{
 		#if DISCORD_ALLOWED
@@ -307,6 +381,11 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 		initPsychCamera();
 
+		if (touchMode)
+		{
+			menuH = 34;
+			rowH = 32;
+		}
 		tlW = FlxG.width - 40;
 
 		var bg:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, 0xFF1A1A26);
@@ -330,19 +409,34 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		buildTransport();
 		buildInspector();
 
-		fileDialog = new FileDialogHandler();
-		add(fileDialog);
+		if (nativeDialogs)
+		{
+			fileDialog = new FileDialogHandler();
+			add(fileDialog);
+		}
 
-		statusText = new FlxText(20, FlxG.height - 24, FlxG.width - 40, '', 14);
-		statusText.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT);
+		statusText = new FlxText(20, FlxG.height - 20, FlxG.width - 40, '', 12);
+		statusText.setFormat(Paths.font('vcr.ttf'), 12, FlxColor.WHITE, LEFT);
 		add(statusText);
-		setStatus('Open a Psych chart: File > Open Chart  |  SPACE play  |  K add keyframe  |  drag the video to move the camera');
+		if (touchMode) setStatus('Tap File > Open Chart  |  pinch: zoom  |  drag the video: move the camera  |  use the toolbar under the timeline');
+		else setStatus('Open a Psych chart: File > Open Chart  |  SPACE play  |  K add keyframe  |  drag the video to move the camera');
 
 		buildMenuBar();
 		buildPopup();
 
-		FlxG.mouse.visible = true;
+		browser = new CamFileBrowser(overlayCam, touchMode ? 46 : 30);
+		add(browser);
+
+		FlxG.mouse.visible = !touchMode;
 		if (FlxG.sound.music != null) FlxG.sound.music.stop();
+
+		#if android
+		if (!Sonic3Storage.hasPermission())
+		{
+			Sonic3Storage.requestPermission();
+			setStatus('Storage permission is needed to open charts and save camera data');
+		}
+		#end
 
 		refreshAll();
 		super.create();
@@ -1662,14 +1756,17 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		return s;
 	}
 
-	function snapT(t:Float):Float
+	function nearestBeat(t:Float):Float
 	{
-		if (!snapBeats || beats.length == 0) return t;
+		if (beats.length == 0) return t;
 		var bi:Int = beatIdxAt(t);
 		var best:Float = bi >= 0 ? beats[bi] : beats[0];
 		if (bi + 1 < beats.length && Math.abs(beats[bi + 1] - t) < Math.abs(best - t)) best = beats[bi + 1];
 		return best;
 	}
+
+	function snapT(t:Float):Float
+		return snapBeats ? nearestBeat(t) : t;
 
 	function generateFromNotes()
 	{
@@ -1724,6 +1821,19 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		bm.fillRect(rc, 0x55FFFFFF);
 		safeFrame.dirty = true;
 		ov(safeFrame);
+
+		thirds = new FlxSprite(PX, PY).makeGraphic(PW, PH, 0x00000000, true);
+		var tb = thirds.pixels;
+		for (i in 1...3)
+		{
+			rc.setTo(Std.int(PW * i / 3), 0, 1, PH);
+			tb.fillRect(rc, 0x44FFFFFF);
+			rc.setTo(0, Std.int(PH * i / 3), PW, 1);
+			tb.fillRect(rc, 0x44FFFFFF);
+		}
+		thirds.dirty = true;
+		thirds.visible = false;
+		ov(thirds);
 
 		hud = new FlxText(PX + 8, PY + 6, PW - 16, '', 14);
 		hud.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT, OUTLINE, FlxColor.BLACK);
@@ -1843,15 +1953,17 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 		fill(tx(songLen), 0, 2, TL_H, 0xFF666688);
 
+		// Evaluate the camera once per sample and reuse it for all four curve lanes
 		var samples:Int = Std.int(tlW / 2);
+		var sampled:Array<CamValue> = [for (i in 0...samples) evalAt(timeAt(i * 2))];
 		for (lane in 0...LANES.length)
 		{
 			var vals:Array<Float> = [];
 			var mn:Float = 1e9;
 			var mx:Float = -1e9;
-			for (i in 0...samples)
+			for (sv in sampled)
 			{
-				var v:Float = pick(evalAt(timeAt(i * 2)), lane);
+				var v:Float = pick(sv, lane);
 				vals.push(v);
 				if (v < mn) mn = v;
 				if (v > mx) mx = v;
@@ -1878,6 +1990,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		}
 
 		tl.dirty = true;
+		refreshKeyList(true);
 	}
 
 	function focusColor(f:String):Int
@@ -1942,13 +2055,20 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			case 'cubeIn': FlxEase.cubeIn;
 			case 'cubeOut': FlxEase.cubeOut;
 			case 'cubeInOut': FlxEase.cubeInOut;
+			case 'quartIn': eQuartIn;
+			case 'quartOut': eQuartOut;
 			case 'sineIn': FlxEase.sineIn;
 			case 'sineOut': FlxEase.sineOut;
 			case 'sineInOut': FlxEase.sineInOut;
+			case 'circIn': eCircIn;
+			case 'circOut': eCircOut;
+			case 'expoIn': eExpoIn;
 			case 'expoOut': FlxEase.expoOut;
+			case 'backIn': eBackIn;
 			case 'backOut': FlxEase.backOut;
 			case 'elasticOut': FlxEase.elasticOut;
 			case 'bounceOut': FlxEase.bounceOut;
+			case 'smoothStep': eSmooth;
 			default: FlxEase.linear;
 		}
 	}
@@ -2020,8 +2140,10 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		viewCam.angle = v.angle;
 
 		hud.text = fmt(curTime) + (playing ? '  PLAY' : '  PAUSE') + '   x:' + Std.int(v.x) + ' y:' + Std.int(v.y) + '  zoom:' + r2(v.zoom) + '  angle:'
-			+ r2(v.angle) + '\n' + hudAnims() + (keys.length == 0 ? '\nNo keyframes yet - drag the video or press K' : '');
+			+ r2(v.angle) + (sel >= 0 && sel < keys.length ? '   key ' + (sel + 1) + '/' + keys.length : '') + '\n' + hudAnims()
+			+ (keys.length == 0 ? '\nNo keyframes yet - drag the video or press K' : '');
 		safeFrame.visible = showSafe;
+		thirds.visible = showThirds;
 	}
 
 	function sortKeys()
@@ -2036,6 +2158,19 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		for (i in 0...keys.length)
 			if (Math.abs(keys[i].t - t) <= tol) return i;
 		return -1;
+	}
+
+	function cloneKey(k:CamKey):CamKey
+	{
+		return {
+			t: k.t,
+			x: k.x,
+			y: k.y,
+			zoom: k.zoom,
+			angle: k.angle,
+			ease: k.ease,
+			focus: k.focus
+		};
 	}
 
 	function addKeyAt(t:Float, immediate:Bool = true):Int
@@ -2070,20 +2205,43 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (sel < 0 || sel >= keys.length) return;
 		snap();
 		var src:CamKey = keys[sel];
-		var k:CamKey = {
-			t: r2(findKeyNear(curTime) >= 0 ? src.t + 0.5 : curTime),
-			x: src.x,
-			y: src.y,
-			zoom: src.zoom,
-			angle: src.angle,
-			ease: src.ease,
-			focus: src.focus
-		};
+		var k:CamKey = cloneKey(src);
+		k.t = r2(findKeyNear(curTime) >= 0 ? src.t + 0.5 : curTime);
 		keys.push(k);
 		sel = keys.length - 1;
 		sortKeys();
 		loadInspector();
 		changed('Keyframe duplicated', true);
+	}
+
+	function copySel()
+	{
+		if (sel < 0 || sel >= keys.length)
+		{
+			setStatus('Select a keyframe to copy');
+			return;
+		}
+		clip = cloneKey(keys[sel]);
+		setStatus('Keyframe copied (paste it at the playhead)');
+	}
+
+	function pasteKey()
+	{
+		if (clip == null)
+		{
+			setStatus('Nothing to paste');
+			return;
+		}
+		snap();
+		var existing:Int = findKeyNear(curTime);
+		if (existing >= 0) keys.splice(existing, 1);
+		var k:CamKey = cloneKey(clip);
+		k.t = r2(curTime);
+		keys.push(k);
+		sortKeys();
+		sel = keys.indexOf(k);
+		loadInspector();
+		changed('Keyframe pasted at ' + fmt(k.t), true);
 	}
 
 	function deleteSel()
@@ -2145,6 +2303,93 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		sel = -1;
 		loadInspector();
 		changed('All keyframes cleared', true);
+	}
+
+	function shiftKeys(dt:Float, fromSel:Bool)
+	{
+		if (keys.length == 0) return;
+		var start:Int = fromSel ? sel : 0;
+		if (start < 0 || start >= keys.length)
+		{
+			setStatus('Select a keyframe first');
+			return;
+		}
+		snap();
+		for (i in start...keys.length)
+			keys[i].t = r2(Math.max(0, keys[i].t + dt));
+		sortKeys();
+		loadInspector();
+		changed('Keyframes shifted by ' + dt + 's', true);
+	}
+
+	function snapAllKeys()
+	{
+		if (keys.length == 0 || beats.length == 0)
+		{
+			setStatus('Need keyframes and a loaded chart');
+			return;
+		}
+		snap();
+		var cur:CamKey = sel >= 0 && sel < keys.length ? keys[sel] : null;
+		for (k in keys)
+			k.t = r2(nearestBeat(k.t));
+		sortKeys();
+
+		// When two keyframes land on the same beat the later one wins
+		var out:Array<CamKey> = [];
+		for (k in keys)
+		{
+			if (out.length > 0 && Math.abs(out[out.length - 1].t - k.t) < 0.001) out.pop();
+			out.push(k);
+		}
+		keys = out;
+		sel = cur == null ? -1 : keys.indexOf(cur);
+		loadInspector();
+		changed('Keyframes snapped to beats', true);
+	}
+
+	/** Changes the focus of the selected keyframe and recalculates the offset so the camera view does not change. */
+	function retargetSel(f:String)
+	{
+		if (sel < 0 || sel >= keys.length)
+		{
+			setStatus('Select a keyframe first');
+			return;
+		}
+		snap();
+		var k:CamKey = keys[sel];
+		var v:CamValue = rk(k);
+		var b:Array<Float> = focusBase(f);
+		k.focus = f;
+		k.x = r2(v.x - b[0]);
+		k.y = r2(v.y - b[1]);
+		loadInspector();
+		changed('Keyframe focus set to ' + f, true);
+	}
+
+	function resetSelView()
+	{
+		if (sel < 0 || sel >= keys.length)
+		{
+			setStatus('Select a keyframe first');
+			return;
+		}
+		snap();
+		var k:CamKey = keys[sel];
+		k.focus = 'free';
+		k.x = r2(defView.x);
+		k.y = r2(defView.y);
+		k.zoom = r2(defView.zoom);
+		k.angle = 0;
+		loadInspector();
+		changed('Keyframe reset to the stage view', true);
+	}
+
+	function fitTimeline()
+	{
+		tlPps = Math.max(6, Math.min(600, (tlW - 40) / Math.max(1, songLen)));
+		tlOff = 0;
+		tlDirty = true;
 	}
 
 	function snap()
@@ -2236,7 +2481,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		];
 		for (i in 0...3)
 		{
-			var b:PsychUIButton = new PsychUIButton(x + 20 + i * 140, y + h - 40, labels[i], cbs[i], i == 2 ? 120 : 80);
+			var b:CamBtn = new CamBtn(x + 20 + i * 140, y + h - 44, labels[i], cbs[i], i == 2 ? 130 : 100, BTN_H);
 			b.cameras = [overlayCam];
 			popup.add(b);
 		}
@@ -2279,7 +2524,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function buildInspector()
 	{
-		uiBox = new PsychUIBox(PX + PW + 30, PY - 4, FlxG.width - (PX + PW + 30) - 20, 368, ['Keyframe', 'Chart']);
+		uiBox = new PsychUIBox(PX + PW + 30, PY - 4, FlxG.width - (PX + PW + 30) - 20, 368, ['Keyframe', 'Keys', 'Chart']);
 		uiBox.scrollFactor.set();
 		var tab = uiBox.getTab('Keyframe').menu;
 
@@ -2303,35 +2548,190 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		stAngle = new PsychUINumericStepper(150, 82, 1, 0, -360, 360, 1);
 		tab.add(stAngle);
 
+		tab.add(new FlxText(300, 50, 0, 'Ease curve'));
+		easeSpr = new FlxSprite(300, 66).makeGraphic(250, 56, 0xFF101018, true);
+		tab.add(easeSpr);
+		drawEase('linear');
+
 		tab.add(new FlxText(10, 122, 0, 'Ease (transition INTO this keyframe)'));
 		tab.add(new FlxText(250, 122, 0, 'Focus'));
 
-		var btnY:Float = 190;
-		tab.add(new PsychUIButton(10, btnY, 'Add @ playhead', function() addKeyAt(curTime), 120));
-		tab.add(new PsychUIButton(140, btnY, 'Duplicate', duplicateSel));
-		tab.add(new PsychUIButton(230, btnY, 'Delete', deleteSel));
-		tab.add(new PsychUIButton(320, btnY, 'Apply', function()
+		var fy:Float = 170;
+		tab.add(new CamBtn(10, fy, 'BF', function() retargetSel('bf'), 60, 26, 0xFF1F6A8A));
+		tab.add(new CamBtn(76, fy, 'Dad', function() retargetSel('dad'), 60, 26, 0xFF8A2036));
+		tab.add(new CamBtn(142, fy, 'GF', function() retargetSel('gf'), 60, 26, 0xFF8A7500));
+		tab.add(new CamBtn(208, fy, 'Free', function() retargetSel('free'), 70, 26));
+		var hint:FlxText = new FlxText(290, fy + 6, 260, 'Set focus, view stays the same', 11);
+		hint.color = 0xFF8080A0;
+		tab.add(hint);
+
+		var btnY:Float = 206;
+		tab.add(new CamBtn(10, btnY, 'Add @ playhead', function() addKeyAt(curTime), 130, 26));
+		tab.add(new CamBtn(146, btnY, 'Duplicate', duplicateSel, 90, 26));
+		tab.add(new CamBtn(242, btnY, 'Delete', deleteSel, 70, 26, 0xFF8A2036));
+		tab.add(new CamBtn(318, btnY, 'Apply', function()
 		{
 			if (sel >= 0 && sel < keys.length) changed('Keyframe at ' + fmt(keys[sel].t) + ' edited', true);
-		}));
-		tab.add(new PsychUIButton(10, btnY + 30, 'Use current view', useCurrentView, 120));
-		tab.add(new PsychUIButton(140, btnY + 30, 'Gen. from sections', generateFromSections, 140));
+		}, 70, 26));
+		tab.add(new CamBtn(10, btnY + 32, 'Use current view', useCurrentView, 130, 26));
+		tab.add(new CamBtn(146, btnY + 32, 'Copy', copySel, 60, 26));
+		tab.add(new CamBtn(212, btnY + 32, 'Paste', pasteKey, 60, 26));
+		tab.add(new CamBtn(278, btnY + 32, 'Gen. from sections', generateFromSections, 150, 26));
+		tab.add(new CamBtn(10, btnY + 64, 'Gen. from notes', generateFromNotes, 130, 26));
+		tab.add(new CamBtn(146, btnY + 64, 'Reset to stage view', resetSelView, 170, 26));
 
 		ddEase = new PsychUIDropDownMenu(10, 138, EASES, function(i:Int, l:String) {}, 220);
 		ddFocus = new PsychUIDropDownMenu(250, 138, FOCUS, function(i:Int, l:String) {}, 120);
 		tab.add(ddEase);
 		tab.add(ddFocus);
 
-		var ct = uiBox.getTab('Chart').menu;
-		ct.add(new PsychUIButton(10, 10, 'Open Chart...', openChart, 150));
-		ct.add(new PsychUIButton(170, 10, 'Open Camera Data...', openData, 170));
-		ct.add(new PsychUIButton(10, 40, 'Save', saveFile, 80));
-		ct.add(new PsychUIButton(100, 40, 'Export Lua', exportLua, 100));
+		var kt = uiBox.getTab('Keys').menu;
+		var kh:FlxText = new FlxText(10, 8, 540, ' #   Time     Focus Ease        Zoom   Angle', 12);
+		kh.setFormat(Paths.font('vcr.ttf'), 12, 0xFF8080A0, LEFT);
+		kt.add(kh);
+		keyHL = new FlxSprite(6, KL_Y0).makeGraphic(Std.int(uiBox.bg.width) - 12, KL_ROW_H - 2, 0x66FFFF00);
+		keyHL.visible = false;
+		kt.add(keyHL);
+		for (i in 0...KL_ROWS)
+		{
+			var r:FlxText = new FlxText(10, KL_Y0 + i * KL_ROW_H + 3, 540, '', 14);
+			r.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT);
+			r.wordWrap = false;
+			keyRows.push(r);
+			kt.add(r);
+		}
+		var kf:FlxText = new FlxText(10, KL_Y0 + KL_ROWS * KL_ROW_H + 4, 540, 'Wheel / drag to scroll, tap a row to select', 11);
+		kf.color = 0xFF8080A0;
+		kt.add(kf);
 
-		chartInfo = new FlxText(10, 80, 360, NO_CHART_TEXT, 12);
+		var ct = uiBox.getTab('Chart').menu;
+		ct.add(new CamBtn(10, 10, 'Open Chart...', openChart, 160, BTN_H));
+		ct.add(new CamBtn(180, 10, 'Open Camera Data...', openData, 200, BTN_H));
+		ct.add(new CamBtn(10, 46, 'Save', saveFile, 80, BTN_H));
+		ct.add(new CamBtn(98, 46, 'Export Lua', exportLua, 110, BTN_H));
+		ct.add(new CamBtn(216, 46, 'Restore autosave', restoreAutosave, 164, BTN_H));
+
+		chartInfo = new FlxText(10, 92, 540, NO_CHART_TEXT, 12);
 		ct.add(chartInfo);
 
+		if (!nativeDialogs)
+		{
+			var where:FlxText = new FlxText(10, 304, 540, 'Saves go to: ' + outDir(), 11);
+			where.color = 0xFF8080A0;
+			ct.add(where);
+		}
+
 		add(uiBox);
+	}
+
+	function drawEase(name:String)
+	{
+		if (easeSpr == null) return;
+		var bm = easeSpr.pixels;
+		rc.setTo(0, 0, 250, 56);
+		bm.fillRect(rc, 0xFF101018);
+		rc.setTo(0, 44, 250, 1);
+		bm.fillRect(rc, 0xFF303048);
+		rc.setTo(0, 12, 250, 1);
+		bm.fillRect(rc, 0xFF303048);
+		var fn:Float->Float = easeOf(name);
+		for (i in 0...250)
+		{
+			var p:Float = name == 'CUT' ? (i < 249 ? 0 : 1) : fn(i / 249);
+			var yy:Int = Std.int(Math.max(0, Math.min(54, 44 - p * 32)));
+			rc.setTo(i, yy, 1, 2);
+			bm.fillRect(rc, 0xFF00C8FF);
+		}
+		easeSpr.dirty = true;
+	}
+
+	function keyRowText(i:Int):String
+	{
+		var k:CamKey = keys[i];
+		return StringTools.rpad(Std.string(i + 1), ' ', 4) + StringTools.rpad(fmt(k.t), ' ', 9) + StringTools.rpad(k.focus, ' ', 6)
+			+ StringTools.rpad(k.ease, ' ', 12) + StringTools.rpad(Std.string(r2(k.zoom)), ' ', 7) + r2(k.angle);
+	}
+
+	function refreshKeyList(follow:Bool)
+	{
+		if (keyRows.length == 0) return;
+		var maxOff:Int = Std.int(Math.max(0, keys.length - KL_ROWS));
+		if (follow && sel >= 0)
+		{
+			if (sel < keyOff) keyOff = sel;
+			else if (sel >= keyOff + KL_ROWS) keyOff = sel - KL_ROWS + 1;
+		}
+		keyOff = Std.int(Math.max(0, Math.min(maxOff, keyOff)));
+
+		for (i in 0...KL_ROWS)
+		{
+			var idx:Int = keyOff + i;
+			var s:String = idx < keys.length ? keyRowText(idx) : '';
+			if (keyRows[i].text != s) keyRows[i].text = s;
+		}
+
+		var row:Int = sel - keyOff;
+		keyHL.visible = sel >= 0 && row >= 0 && row < KL_ROWS;
+		if (keyHL.visible) keyHL.y = uiBox.y + uiBox.tabHeight + KL_Y0 + row * KL_ROW_H - 1;
+	}
+
+	function updateKeyList()
+	{
+		if (uiBox == null || uiBox.isMinimized || uiBox.selectedName != 'Keys')
+		{
+			klPress = false;
+			return;
+		}
+
+		var lx:Float = uiBox.x + 6;
+		var ly:Float = uiBox.y + uiBox.tabHeight + KL_Y0;
+		var lw:Float = uiBox.bg.width - 12;
+		var mx:Float = FlxG.mouse.x;
+		var my:Float = FlxG.mouse.y;
+		var inList:Bool = mx >= lx && mx < lx + lw && my >= ly && my < ly + KL_ROWS * KL_ROW_H;
+		var maxOff:Int = Std.int(Math.max(0, keys.length - KL_ROWS));
+
+		if (inList && FlxG.mouse.wheel != 0)
+		{
+			keyOff = Std.int(Math.max(0, Math.min(maxOff, keyOff - FlxG.mouse.wheel * 2)));
+			refreshKeyList(false);
+		}
+
+		if (FlxG.mouse.justPressed && inList)
+		{
+			klPress = true;
+			klDrag = false;
+			klY = my;
+			klStartOff = keyOff;
+		}
+
+		if (klPress && FlxG.mouse.pressed)
+		{
+			var dy:Float = my - klY;
+			if (Math.abs(dy) > 10) klDrag = true;
+			if (klDrag)
+			{
+				keyOff = Std.int(Math.max(0, Math.min(maxOff, klStartOff - Std.int(dy / KL_ROW_H))));
+				refreshKeyList(false);
+			}
+		}
+
+		if (klPress && FlxG.mouse.justReleased)
+		{
+			klPress = false;
+			if (!klDrag)
+			{
+				var idx:Int = keyOff + Std.int((my - ly) / KL_ROW_H);
+				if (idx >= 0 && idx < keys.length)
+				{
+					selectKey(idx);
+					seek(keys[idx].t);
+					if (tx(keys[idx].t) < 0 || tx(keys[idx].t) > tlW) tlOff = Math.max(0, keys[idx].t - tlW / tlPps / 2);
+					tlDirty = true;
+				}
+			}
+			klDrag = false;
+		}
 	}
 
 	function useCurrentView()
@@ -2362,6 +2762,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			stAngle.value = k.angle;
 			ddEase.selectedLabel = k.ease;
 			ddFocus.selectedLabel = k.focus;
+			drawEase(k.ease);
 		}
 		loading = false;
 		tlDirty = true;
@@ -2386,25 +2787,47 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		k.angle = stAngle.value;
 		if (ddEase.selectedLabel != null) k.ease = ddEase.selectedLabel;
 		if (ddFocus.selectedLabel != null) k.focus = ddFocus.selectedLabel;
+		drawEase(k.ease);
 		sortKeys();
 		changed('Keyframe at ' + fmt(k.t) + ' edited', false);
 	}
 
 	function buildTransport()
 	{
-		var y:Float = TLY + TL_H + 8;
+		var y:Float = TLY + TL_H + 6;
 		transportGroup = new FlxGroup();
-		transportGroup.add(new PsychUIButton(TLX, y, 'Play/Pause', togglePlay, 100));
-		transportGroup.add(new PsychUIButton(TLX + 110, y, 'Stop', stop));
-		transportGroup.add(new PsychUIButton(TLX + 200, y, '0.5x', function() setSpeed(0.5), 50));
-		transportGroup.add(new PsychUIButton(TLX + 260, y, '1x', function() setSpeed(1), 50));
-		transportGroup.add(new PsychUIButton(TLX + 320, y, '1.5x', function() setSpeed(1.5), 50));
-		transportGroup.add(new PsychUIButton(TLX + 400, y, 'Zoom -', function() zoomTimeline(0.8), 70));
-		transportGroup.add(new PsychUIButton(TLX + 480, y, 'Zoom +', function() zoomTimeline(1.25), 70));
+
+		var specs:Array<TBtn> = [
+			{l: 'Play/Pause', x: 0, w: 100, cb: togglePlay},
+			{l: 'Stop', x: 106, w: 56, cb: stop},
+			{l: '< Key', x: 320, w: 56, cb: function() jumpKey(-1)},
+			{l: 'Key >', x: 380, w: 56, cb: function() jumpKey(1)},
+			{l: '+Key', x: 452, w: 64, cb: function() addKeyAt(curTime)},
+			{l: 'Del', x: 520, w: 48, cb: deleteSel},
+			{l: 'Undo', x: 572, w: 56, cb: undo},
+			{l: 'Redo', x: 632, w: 56, cb: redo},
+			{l: 'Fit', x: 694, w: 44, cb: fitTimeline},
+			{l: 'Zoom-', x: 742, w: 52, cb: function() zoomTimeline(0.8)},
+			{l: 'Zoom+', x: 798, w: 52, cb: function() zoomTimeline(1.25)}
+		];
+		for (s in specs)
+			transportGroup.add(new CamBtn(TLX + s.x, y, s.l, s.cb, s.w, BTN_H));
+
+		var sx:Array<Int> = [168, 220, 264];
+		var sw:Array<Int> = [48, 40, 48];
+		var sl:Array<String> = ['0.5x', '1x', '1.5x'];
+		for (i in 0...3)
+		{
+			var v:Float = SPEEDS[i];
+			var b:CamBtn = new CamBtn(TLX + sx[i], y, sl[i], function() setSpeed(v), sw[i], BTN_H);
+			b.toggled = v == 1.0;
+			speedBtns.push(b);
+			transportGroup.add(b);
+		}
 		add(transportGroup);
 
-		timeText = new FlxText(TLX + 570, y + 3, 300, '', 16);
-		timeText.setFormat(Paths.font('vcr.ttf'), 16, FlxColor.WHITE, LEFT);
+		timeText = new FlxText(TLX + 862, y + 6, 380, '', 14);
+		timeText.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT);
 		add(timeText);
 	}
 
@@ -2413,6 +2836,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		speed = s;
 		if (inst != null) inst.pitch = s;
 		if (voices != null) voices.pitch = s;
+		for (i in 0...speedBtns.length)
+			speedBtns[i].toggled = SPEEDS[i] == s;
 		setStatus('Playback speed ' + s + 'x');
 	}
 
@@ -2464,6 +2889,22 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (voices != null) voices.time = curTime * 1000;
 	}
 
+	function jumpBeat(dir:Int)
+	{
+		if (beats.length == 0)
+		{
+			seek(curTime + dir * 0.5);
+			tlDirty = true;
+			return;
+		}
+		var bi:Int = beatIdxAt(curTime);
+		if (dir > 0) bi++;
+		else if (bi >= 0 && curTime - beats[bi] < 0.02) bi--;
+		bi = Std.int(Math.max(0, Math.min(beats.length - 1, bi)));
+		seek(beats[bi]);
+		tlDirty = true;
+	}
+
 	function zoomTimeline(f:Float, anchorPx:Float = -1)
 	{
 		if (anchorPx < 0) anchorPx = tlW / 2;
@@ -2473,15 +2914,130 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		tlDirty = true;
 	}
 
-	function openChart()
+	function outDir():String
+		return Sonic3Storage.getRoot() + 'camera_editor/';
+
+	function ensureDir(path:String)
 	{
-		if (!fileDialog.completed) return;
-		fileDialog.open(null, 'Open Psych Chart', [new FileFilter('Psych chart', '*.json')], function()
+		#if sys
+		var clean:String = path;
+		while (clean.length > 1 && StringTools.endsWith(clean, '/'))
+			clean = clean.substr(0, clean.length - 1);
+		if (clean == '' || FileSystem.exists(clean)) return;
+		var parent:String = Path.directory(clean);
+		if (parent != '' && parent != clean && !FileSystem.exists(parent)) ensureDir(parent);
+		FileSystem.createDirectory(clean);
+		#end
+	}
+
+	function pickFile(title:String, exts:Array<String>, startDir:String, cb:String->String->Void)
+	{
+		if (nativeDialogs)
 		{
-			if (fileDialog.data == null) return;
+			if (!fileDialog.completed) return;
+			var filter:FileFilter = new FileFilter(title, [for (e in exts) '*.' + e].join(';'));
+			fileDialog.open(null, title, [filter], function()
+			{
+				if (fileDialog.data == null) return;
+				cb(fileDialog.path, fileDialog.data);
+			});
+			return;
+		}
+
+		#if sys
+		closeDrop();
+		modal = true;
+		setLocked(true);
+		browser.show(title, startDir, exts, function(path:String)
+		{
 			try
 			{
-				loadChart(fileDialog.data, fileDialog.path);
+				cb(path, File.getContent(path));
+			}
+			catch (e:Dynamic)
+			{
+				setStatus('Could not read file: ' + e);
+			}
+		}, function()
+		{
+			modal = false;
+			setLocked(false);
+		});
+		#else
+		setStatus('File browser is not available on this platform');
+		#end
+	}
+
+	function writeOut(name:String, content:String, done:String->Void)
+	{
+		if (nativeDialogs)
+		{
+			if (!fileDialog.completed) return;
+			fileDialog.save(name, content, function() done(name));
+			return;
+		}
+
+		#if sys
+		var dir:String = outDir();
+		try
+		{
+			ensureDir(dir);
+			File.saveContent(dir + name, content);
+			done(dir + name);
+		}
+		catch (e:Dynamic)
+		{
+			setStatus('Could not write ' + dir + name + ' -> ' + e);
+		}
+		#else
+		setStatus('Saving is not available on this platform');
+		#end
+	}
+
+	function autoSave()
+	{
+		#if sys
+		if (!unsaved || keys.length == 0) return;
+		try
+		{
+			ensureDir(outDir());
+			File.saveContent(outDir() + 'camera_autosave.json', serialize());
+		}
+		catch (e:Dynamic) {}
+		#end
+	}
+
+	function restoreAutosave()
+	{
+		#if sys
+		var p:String = outDir() + 'camera_autosave.json';
+		if (!FileSystem.exists(p))
+		{
+			setStatus('No autosave found in ' + outDir());
+			return;
+		}
+		try
+		{
+			deserialize(File.getContent(p));
+			unsaved = true;
+			setStatus('Autosave restored from ' + p);
+		}
+		catch (e:Dynamic)
+		{
+			setStatus('Could not restore autosave: ' + e);
+		}
+		#else
+		setStatus('Autosave is not available on this platform');
+		#end
+	}
+
+	function openChart()
+	{
+		pickFile('Open Psych Chart', ['json'], lastChartDir != '' ? lastChartDir : Sonic3Storage.getModsFolder(), function(path:String, data:String)
+		{
+			try
+			{
+				loadChart(data, path);
 			}
 			catch (e:Dynamic)
 			{
@@ -2494,6 +3050,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	{
 		var root:Dynamic = Json.parse(raw);
 		var s:Dynamic = (root.song == null || Std.isOfType(root.song, String)) ? root : root.song;
+
+		if (path != null) lastChartDir = Path.directory(path.split('\\').join('/')) + '/';
 
 		var nm:String = Std.isOfType(s.song, String) ? s.song : '';
 		if (nm == '' && path != null) nm = Path.withoutExtension(Path.withoutDirectory(path));
@@ -2600,16 +3158,14 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function openData()
 	{
-		if (!fileDialog.completed) return;
-		fileDialog.open(null, 'Open Camera Data', [new FileFilter('Camera data', '*.json')], function()
+		pickFile('Open Camera Data', ['json'], outDir(), function(path:String, data:String)
 		{
-			if (fileDialog.data == null) return;
 			try
 			{
-				deserialize(fileDialog.data);
+				deserialize(data);
 				unsaved = false;
 				pending = false;
-				setStatus('Loaded ' + fileDialog.path);
+				setStatus('Loaded ' + path);
 			}
 			catch (e:Dynamic)
 			{
@@ -2648,13 +3204,12 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function saveFile()
 	{
-		if (!fileDialog.completed) return;
 		var name:String = (chartName != '' ? chartName : 'camera') + '-camera.json';
-		fileDialog.save(name, serialize(), function()
+		writeOut(name, serialize(), function(p:String)
 		{
 			unsaved = false;
 			pending = false;
-			setStatus('Saved ' + name);
+			setStatus('Saved ' + p);
 		});
 	}
 
@@ -2665,7 +3220,6 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			setStatus('Nothing to export');
 			return;
 		}
-		if (!fileDialog.completed) return;
 
 		var l:Array<String> = [];
 		l.push('-- Generated by Camera Editor: ' + chartName);
@@ -2683,10 +3237,16 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		l.push('    cubeIn = function(t) return t ^ 3 end,');
 		l.push('    cubeOut = function(t) return 1 - (1 - t) ^ 3 end,');
 		l.push('    cubeInOut = function(t) if t < 0.5 then return 4 * t ^ 3 end return 1 - ((-2 * t + 2) ^ 3) / 2 end,');
+		l.push('    quartIn = function(t) return t ^ 4 end,');
+		l.push('    quartOut = function(t) return 1 - (1 - t) ^ 4 end,');
 		l.push('    sineIn = function(t) return 1 - math.cos(t * math.pi / 2) end,');
 		l.push('    sineOut = function(t) return math.sin(t * math.pi / 2) end,');
 		l.push('    sineInOut = function(t) return -(math.cos(math.pi * t) - 1) / 2 end,');
+		l.push('    circIn = function(t) return 1 - math.sqrt(math.max(0, 1 - t * t)) end,');
+		l.push('    circOut = function(t) local u = t - 1 return math.sqrt(math.max(0, 1 - u * u)) end,');
+		l.push('    expoIn = function(t) if t <= 0 then return 0 end return 2 ^ (10 * (t - 1)) end,');
 		l.push('    expoOut = function(t) if t >= 1 then return 1 end return 1 - 2 ^ (-10 * t) end,');
+		l.push('    backIn = function(t) return t * t * (2.70158 * t - 1.70158) end,');
 		l.push('    backOut = function(t) local u = t - 1 return 1 + 2.70158 * u ^ 3 + 1.70158 * u ^ 2 end,');
 		l.push('    elasticOut = function(t) return 2 ^ (-10 * t) * math.sin((t - 0.1) * 2 * math.pi / 0.4) + 1 end,');
 		l.push('    bounceOut = function(t)');
@@ -2695,7 +3255,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		l.push('        if t < 2.5 / 2.75 then t = t - 2.25 / 2.75 return 7.5625 * t * t + 0.9375 end');
 		l.push('        t = t - 2.625 / 2.75');
 		l.push('        return 7.5625 * t * t + 0.984375');
-		l.push('    end');
+		l.push('    end,');
+		l.push('    smoothStep = function(t) return t * t * (3 - 2 * t) end');
 		l.push('}');
 		l.push('');
 		l.push('local function ease(name, t)');
@@ -2732,7 +3293,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		l.push('end');
 
 		var name:String = (chartName != '' ? chartName : 'camera') + '-camera.lua';
-		fileDialog.save(name, l.join('\n'), function() setStatus('Exported ' + name));
+		writeOut(name, l.join('\n'), function(p:String) setStatus('Exported ' + p));
 	}
 
 	function exitEditor()
@@ -2754,26 +3315,29 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function buildMenuBar()
 	{
-		var bar:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, 24, 0xFF2B2B3E);
+		var bar:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, menuH, 0xFF2B2B3E);
 		ov(bar);
 
-		menuHL = new FlxSprite().makeGraphic(MENU_W, 24, 0xFF44446A);
+		menuHL = new FlxSprite().makeGraphic(MENU_W, menuH, 0xFF44446A);
 		menuHL.visible = false;
 		ov(menuHL);
 
 		for (i in 0...menuNames.length)
 		{
 			menuX.push(6 + i * MENU_W);
-			var t:FlxText = new FlxText(6 + i * MENU_W, 4, MENU_W, menuNames[i], 14);
+			var t:FlxText = new FlxText(6 + i * MENU_W, Std.int((menuH - 18) / 2), MENU_W, menuNames[i], 14);
 			t.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, CENTER);
 			ov(t);
 		}
 
 		dropGroup = new FlxGroup();
 		add(dropGroup);
-		dropHL = new FlxSprite().makeGraphic(DROP_W, 22, 0xFF44446A);
+		dropHL = new FlxSprite().makeGraphic(DROP_W, rowH, 0xFF44446A);
 		dropHL.visible = false;
 	}
+
+	function tick(v:Bool):String
+		return v ? '[x] ' : '[ ] ';
 
 	function menuItems(i:Int):Array<CamMenuItem>
 	{
@@ -2785,28 +3349,31 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 					{label: 'Open Camera Data...', cb: openData},
 					{label: 'Save                Ctrl+S', cb: saveFile},
 					{label: 'Export Lua script', cb: exportLua},
+					{label: 'Restore autosave', cb: restoreAutosave},
 					{label: 'Exit                Esc', cb: exitEditor}
 				];
 			case 1:
 				[
 					{label: 'Undo                Ctrl+Z', cb: undo},
 					{label: 'Redo                Ctrl+Y', cb: redo},
+					{label: 'Copy keyframe       Ctrl+C', cb: copySel},
+					{label: 'Paste at playhead   Ctrl+V', cb: pasteKey},
 					{label: 'Add Keyframe        K', cb: function() addKeyAt(curTime)},
 					{label: 'Duplicate           Ctrl+D', cb: duplicateSel},
 					{label: 'Delete              Del', cb: deleteSel},
 					{label: 'Generate from sections', cb: generateFromSections},
 					{label: 'Generate from notes', cb: generateFromNotes},
-					{label: (snapBeats ? '[x]' : '[ ]') + ' Snap to beats', cb: function() snapBeats = !snapBeats},
+					{label: tick(snapBeats) + 'Snap to beats   M', cb: function() snapBeats = !snapBeats},
 					{label: 'Clear all keyframes', cb: clearKeys},
 					{
-						label: (askEnabled ? '[x]' : '[ ]') + ' Save prompts',
+						label: tick(askEnabled) + 'Save prompts',
 						cb: function() askEnabled = !askEnabled
 					}
 				];
 			case 2:
 				[
 					{
-						label: (showBeats ? '[x]' : '[ ]') + ' Beat grid',
+						label: tick(showBeats) + 'Beat grid',
 						cb: function()
 						{
 							showBeats = !showBeats;
@@ -2814,19 +3381,21 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 						}
 					},
 					{
-						label: (showSections ? '[x]' : '[ ]') + ' Section lane',
+						label: tick(showSections) + 'Section lane',
 						cb: function()
 						{
 							showSections = !showSections;
 							tlDirty = true;
 						}
 					},
-					{label: (showSafe ? '[x]' : '[ ]') + ' Safe frame', cb: function() showSafe = !showSafe},
-					{label: (followHead ? '[x]' : '[ ]') + ' Follow playhead', cb: function() followHead = !followHead},
-					{label: (charAnims ? '[x]' : '[ ]') + ' Character animations', cb: function() charAnims = !charAnims},
-					{label: (luaLive ? '[x]' : '[ ]') + ' Run stage script (onUpdate)', cb: function() luaLive = !luaLive},
+					{label: tick(showSafe) + 'Safe frame', cb: function() showSafe = !showSafe},
+					{label: tick(showThirds) + 'Rule of thirds', cb: function() showThirds = !showThirds},
+					{label: tick(followHead) + 'Follow playhead', cb: function() followHead = !followHead},
+					{label: tick(charAnims) + 'Character animations', cb: function() charAnims = !charAnims},
+					{label: tick(luaLive) + 'Run stage script (onUpdate)', cb: function() luaLive = !luaLive},
 					{label: 'Timeline zoom in', cb: function() zoomTimeline(1.25)},
-					{label: 'Timeline zoom out', cb: function() zoomTimeline(0.8)}
+					{label: 'Timeline zoom out', cb: function() zoomTimeline(0.8)},
+					{label: 'Fit timeline to song   F', cb: fitTimeline}
 				];
 			case 3:
 				[
@@ -2836,16 +3405,33 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 					{label: 'Speed 1x', cb: function() setSpeed(1)},
 					{label: 'Speed 1.5x', cb: function() setSpeed(1.5)},
 					{label: 'Previous keyframe   [', cb: function() jumpKey(-1)},
-					{label: 'Next keyframe       ]', cb: function() jumpKey(1)}
+					{label: 'Next keyframe       ]', cb: function() jumpKey(1)},
+					{label: 'Previous beat       ,', cb: function() jumpBeat(-1)},
+					{label: 'Next beat           .', cb: function() jumpBeat(1)}
+				];
+			case 4:
+				[
+					{label: 'Shift ALL keys +0.1s', cb: function() shiftKeys(0.1, false)},
+					{label: 'Shift ALL keys -0.1s', cb: function() shiftKeys(-0.1, false)},
+					{label: 'Shift from selected +0.1s', cb: function() shiftKeys(0.1, true)},
+					{label: 'Shift from selected -0.1s', cb: function() shiftKeys(-0.1, true)},
+					{label: 'Snap all keys to beats', cb: snapAllKeys},
+					{label: 'Selected: focus BF (keep view)', cb: function() retargetSel('bf')},
+					{label: 'Selected: focus Dad (keep view)', cb: function() retargetSel('dad')},
+					{label: 'Selected: focus GF (keep view)', cb: function() retargetSel('gf')},
+					{label: 'Selected: free (keep view)', cb: function() retargetSel('free')},
+					{label: 'Selected: reset to stage view', cb: resetSelView}
 				];
 			default:
 				[
 					{label: 'Drag video: move camera (creates keyframe)', cb: function() {}},
-					{label: 'Mouse wheel on video: zoom', cb: function() {}},
+					{label: 'Wheel / pinch on video: zoom', cb: function() {}},
 					{label: 'Double-click keyframe lane: add', cb: function() {}},
-					{label: 'Ctrl+wheel timeline: zoom, wheel: scroll', cb: function() {}},
+					{label: 'Ctrl+wheel / pinch timeline: zoom', cb: function() {}},
 					{label: 'Drag diamond: move keyframe in time', cb: function() {}},
-					{label: 'Notes lane: BF/DAD/GF notes drive anims', cb: function() {}}
+					{label: 'Keys tab: list of all keyframes', cb: function() {}},
+					{label: 'F fit | M snap | , . beats | [ ] keys', cb: function() {}},
+					{label: 'Autosave every 45s (camera_editor)', cb: function() {}}
 				];
 		}
 	}
@@ -2857,18 +3443,19 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		dropItems = menuItems(i);
 
 		var x:Float = menuX[i];
-		var h:Int = dropItems.length * 22 + 6;
-		var box:FlxSprite = new FlxSprite(x, 24).makeGraphic(DROP_W, h, 0xFF2B2B3E);
+		var h:Int = dropItems.length * rowH + 6;
+		var box:FlxSprite = new FlxSprite(x, menuH).makeGraphic(DROP_W, h, 0xFF2B2B3E);
 		box.cameras = [overlayCam];
 		dropGroup.add(box);
 
 		dropHL.cameras = [overlayCam];
 		dropGroup.add(dropHL);
 
+		var size:Int = rowH > 24 ? 15 : 13;
 		for (n in 0...dropItems.length)
 		{
-			var t:FlxText = new FlxText(x + 10, 27 + n * 22, DROP_W - 12, dropItems[n].label, 13);
-			t.setFormat(Paths.font('vcr.ttf'), 13, FlxColor.WHITE, LEFT);
+			var t:FlxText = new FlxText(x + 10, menuH + 3 + n * rowH + Std.int((rowH - 22) / 2), DROP_W - 12, dropItems[n].label, size);
+			t.setFormat(Paths.font('vcr.ttf'), size, FlxColor.WHITE, LEFT);
 			t.cameras = [overlayCam];
 			dropGroup.add(t);
 		}
@@ -2888,15 +3475,16 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (openMenu < 0) return -1;
 		var x:Float = menuX[openMenu];
 		if (mx < x || mx > x + DROP_W) return -1;
-		var idx:Int = Std.int((my - 27) / 22);
-		return (my >= 27 && idx >= 0 && idx < dropItems.length) ? idx : -1;
+		var top:Float = menuH + 3;
+		var idx:Int = Std.int((my - top) / rowH);
+		return (my >= top && idx >= 0 && idx < dropItems.length) ? idx : -1;
 	}
 
 	function updateMenu():Bool
 	{
 		var mx:Float = FlxG.mouse.x;
 		var my:Float = FlxG.mouse.y;
-		var overBar:Bool = my >= 0 && my < 24;
+		var overBar:Bool = my >= 0 && my < menuH;
 		var hover:Int = -1;
 		if (overBar)
 			for (i in 0...menuNames.length)
@@ -2911,7 +3499,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		{
 			var idx:Int = dropIndexAt(mx, my);
 			dropHL.visible = idx >= 0;
-			if (idx >= 0) dropHL.setPosition(menuX[openMenu], 26 + idx * 22);
+			if (idx >= 0) dropHL.setPosition(menuX[openMenu], menuH + 2 + idx * rowH);
 		}
 
 		if (!FlxG.mouse.justPressed) return false;
@@ -2973,6 +3561,76 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		applyCamera();
 	}
 
+	function updateGestures()
+	{
+		gesture = false;
+		#if FLX_TOUCH
+		var a:FlxTouch = null;
+		var b:FlxTouch = null;
+		for (t in FlxG.touches.list)
+		{
+			if (!t.pressed) continue;
+			if (a == null) a = t;
+			else if (b == null) b = t;
+		}
+		if (a == null || b == null || modal)
+		{
+			pinchDist = -1;
+			return;
+		}
+
+		gesture = true;
+		panning = false;
+		scrubbing = false;
+		dragKey = -1;
+
+		var ax:Float = a.screenX;
+		var ay:Float = a.screenY;
+		var bx:Float = b.screenX;
+		var by:Float = b.screenY;
+		var mx:Float = (ax + bx) / 2;
+		var my:Float = (ay + by) / 2;
+		var d:Float = Math.max(1, Math.sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)));
+
+		if (pinchDist < 0)
+		{
+			pinchTarget = mouseIn(PX, PY, PW, PH) ? 1 : (my >= TLY && my < TLY + TL_H ? 2 : 0);
+			pinchDist = d;
+			pinchMidX = mx;
+			return;
+		}
+
+		var f:Float = d / pinchDist;
+		if (pinchTarget == 1 && !playing && Math.abs(f - 1) > 0.002)
+		{
+			ensureKeyAtPlayhead();
+			if (sel >= 0 && sel < keys.length)
+			{
+				var k:CamKey = keys[sel];
+				k.zoom = Math.max(0.1, Math.min(6, k.zoom * f));
+				loadInspector();
+				changed('Keyframe at ' + fmt(k.t) + ' zoom changed', false);
+			}
+		}
+		else if (pinchTarget == 2)
+		{
+			zoomTimeline(f, mx - TLX);
+			tlOff = Math.max(0, tlOff - (mx - pinchMidX) / tlPps);
+			tlDirty = true;
+		}
+		pinchDist = d;
+		pinchMidX = mx;
+		#end
+	}
+
+	function reportUiError(e:Dynamic)
+	{
+		if (uiErrorShown) return;
+		uiErrorShown = true;
+		trace('CameraEditorState: UI update error (ignored) -> ' + e);
+		setStatus('UI error ignored: ' + e);
+	}
+
 	override function update(elapsed:Float)
 	{
 		if (popupClosing) finishClosePopup();
@@ -2982,19 +3640,37 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 		if (modal)
 		{
-			super.update(elapsed);
+			try
+			{
+				super.update(elapsed);
+			}
+			catch (e:Dynamic)
+			{
+				reportUiError(e);
+			}
 			return;
 		}
+
+		updateGestures();
+
+		#if android
+		if (FlxG.android.justReleased.BACK && !typing)
+		{
+			if (openMenu >= 0) closeDrop();
+			else exitEditor();
+		}
+		#end
 
 		var consumed:Bool = updateMenu();
 
 		if (!typing)
 		{
 			handleKeys();
-			if (!consumed && openMenu < 0)
+			if (!consumed && openMenu < 0 && !gesture)
 			{
 				handlePreviewMouse();
 				handleTimelineMouse();
+				updateKeyList();
 			}
 		}
 
@@ -3024,6 +3700,13 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			if (commitTimer <= 0) commitPending();
 		}
 
+		autoTimer += elapsed;
+		if (autoTimer >= AUTOSAVE_EVERY)
+		{
+			autoTimer = 0;
+			autoSave();
+		}
+
 		if (tlDirty) redrawTimeline();
 
 		var hx:Float = tx(curTime);
@@ -3035,7 +3718,14 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		runStageUpdate(elapsed);
 		timeText.text = fmt(curTime) + ' / ' + fmt(songLen) + (unsaved ? '   * unsaved' : '') + '   keys: ' + keys.length;
 
-		super.update(elapsed);
+		try
+		{
+			super.update(elapsed);
+		}
+		catch (e:Dynamic)
+		{
+			reportUiError(e);
+		}
 	}
 
 	function handleKeys()
@@ -3052,6 +3742,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (ctrl && FlxG.keys.justPressed.Z) undo();
 		if (ctrl && FlxG.keys.justPressed.Y) redo();
 		if (ctrl && FlxG.keys.justPressed.D) duplicateSel();
+		if (ctrl && FlxG.keys.justPressed.C) copySel();
+		if (ctrl && FlxG.keys.justPressed.V) pasteKey();
 		if (ctrl) return;
 
 		if (FlxG.keys.justPressed.SPACE) togglePlay();
@@ -3059,6 +3751,14 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (FlxG.keys.justPressed.DELETE) deleteSel();
 		if (FlxG.keys.justPressed.LBRACKET) jumpKey(-1);
 		if (FlxG.keys.justPressed.RBRACKET) jumpKey(1);
+		if (FlxG.keys.justPressed.COMMA) jumpBeat(-1);
+		if (FlxG.keys.justPressed.PERIOD) jumpBeat(1);
+		if (FlxG.keys.justPressed.F) fitTimeline();
+		if (FlxG.keys.justPressed.M)
+		{
+			snapBeats = !snapBeats;
+			setStatus('Snap to beats: ' + (snapBeats ? 'on' : 'off'));
+		}
 		if (FlxG.keys.justPressed.HOME) seek(0);
 		if (FlxG.keys.justPressed.END) seek(songLen);
 
@@ -3172,7 +3872,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			var hit:Int = -1;
 			if (my >= KEY_Y && my < KEY_Y + KEY_H)
 			{
-				var best:Float = 9;
+				var best:Float = touchMode ? 18 : 9;
 				for (i in 0...keys.length)
 				{
 					var d:Float = Math.abs(tx(keys[i].t) - mx);
@@ -3250,1708 +3950,5 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (overlayCam != null) FlxG.cameras.remove(overlayCam);
 		viewCam = null;
 		overlayCam = null;
-	}
-}
-
-enum CLExpr
-{
-	ENil;
-	ETrue;
-	EFalse;
-	ENum(v:Float);
-	EStr(s:String);
-	EName(n:String);
-	EIndex(o:CLExpr, k:CLExpr);
-	ECall(f:CLExpr, args:Array<CLExpr>);
-	EMethod(o:CLExpr, name:String, args:Array<CLExpr>);
-	EFunc(params:Array<String>, body:Array<CLStmt>);
-	EBin(op:String, a:CLExpr, b:CLExpr);
-	EUn(op:String, a:CLExpr);
-	ETable(pos:Array<CLExpr>, keys:Array<CLExpr>, vals:Array<CLExpr>);
-	EParen(e:CLExpr);
-}
-
-enum CLStmt
-{
-	SLocal(names:Array<String>, exprs:Array<CLExpr>);
-	SAssign(targets:Array<CLExpr>, exprs:Array<CLExpr>);
-	SCall(e:CLExpr);
-	SIf(conds:Array<CLExpr>, blocks:Array<Array<CLStmt>>, els:Array<CLStmt>);
-	SWhile(c:CLExpr, body:Array<CLStmt>);
-	SRepeat(body:Array<CLStmt>, c:CLExpr);
-	SNumFor(v:String, a:CLExpr, b:CLExpr, step:CLExpr, body:Array<CLStmt>);
-	SGenFor(names:Array<String>, exprs:Array<CLExpr>, body:Array<CLStmt>);
-	SReturn(exprs:Array<CLExpr>);
-	SBreak;
-	SLocalFunc(name:String, params:Array<String>, body:Array<CLStmt>);
-	SFunc(target:CLExpr, params:Array<String>, body:Array<CLStmt>);
-	SDo(body:Array<CLStmt>);
-}
-
-class CLTok
-{
-	public var kind:Int;
-	public var s:String;
-	public var n:Float;
-	public var line:Int;
-
-	public function new(kind:Int, s:String, n:Float, line:Int)
-	{
-		this.kind = kind;
-		this.s = s;
-		this.n = n;
-		this.line = line;
-	}
-}
-
-class CLScope
-{
-	public var vars:Map<String, Dynamic> = new Map();
-	public var parent:CLScope;
-
-	public function new(?parent:CLScope)
-	{
-		this.parent = parent;
-	}
-}
-
-class CLFunc
-{
-	public var params:Array<String>;
-	public var body:Array<CLStmt>;
-	public var scope:CLScope;
-
-	public function new(params:Array<String>, body:Array<CLStmt>, scope:CLScope)
-	{
-		this.params = params;
-		this.body = body;
-		this.scope = scope;
-	}
-}
-
-class CLTable
-{
-	public var ints:Map<Int, Dynamic> = new Map();
-	public var strs:Map<String, Dynamic> = new Map();
-	public var skeys:Array<String> = [];
-	public var len:Int = 0;
-
-	public function new() {}
-
-	public function get(k:Dynamic):Dynamic
-	{
-		if (k == null) return null;
-		if (Std.isOfType(k, Float))
-		{
-			var f:Float = k;
-			if (f == Math.floor(f) && Math.abs(f) < 1e9) return ints.get(Std.int(f));
-			return strs.get('\u0001' + f);
-		}
-		if (Std.isOfType(k, String))
-		{
-			var s:String = k;
-			return strs.get(s);
-		}
-		return strs.get('\u0002' + Std.string(k));
-	}
-
-	public function set(k:Dynamic, v:Dynamic):Void
-	{
-		if (k == null) throw 'table index is nil';
-		if (Std.isOfType(k, Float))
-		{
-			var f:Float = k;
-			if (f == Math.floor(f) && Math.abs(f) < 1e9)
-			{
-				var i:Int = Std.int(f);
-				if (v == null)
-				{
-					ints.remove(i);
-					if (i >= 1 && i <= len) len = i - 1;
-				}
-				else
-				{
-					ints.set(i, v);
-					if (i == len + 1)
-					{
-						len = i;
-						while (ints.exists(len + 1))
-							len++;
-					}
-				}
-				return;
-			}
-			setStr('\u0001' + f, v);
-			return;
-		}
-		if (Std.isOfType(k, String))
-		{
-			var s:String = k;
-			setStr(s, v);
-			return;
-		}
-		setStr('\u0002' + Std.string(k), v);
-	}
-
-	function setStr(k:String, v:Dynamic):Void
-	{
-		if (v == null)
-		{
-			if (strs.exists(k))
-			{
-				strs.remove(k);
-				skeys.remove(k);
-			}
-		}
-		else
-		{
-			if (!strs.exists(k)) skeys.push(k);
-			strs.set(k, v);
-		}
-	}
-
-	public function keyList():Array<Dynamic>
-	{
-		var out:Array<Dynamic> = [];
-		var ik:Array<Int> = [for (k in ints.keys()) k];
-		ik.sort(function(a:Int, b:Int):Int return a - b);
-		for (k in ik)
-			out.push(k);
-		for (k in skeys)
-		{
-			if (k.charAt(0) == '\u0001') out.push(Std.parseFloat(k.substr(1)));
-			else if (k.charAt(0) == '\u0002') out.push(k.substr(1) == 'true');
-			else out.push(k);
-		}
-		return out;
-	}
-}
-
-class CLParser
-{
-	static final KEYWORDS:Array<String> = [
-		'and', 'break', 'do', 'else', 'elseif', 'end', 'false', 'for', 'function', 'if', 'in', 'local', 'nil', 'not', 'or', 'repeat', 'return', 'then', 'true',
-		'until', 'while'
-	];
-
-	var toks:Array<CLTok>;
-	var p:Int = 0;
-
-	function new(toks:Array<CLTok>)
-	{
-		this.toks = toks;
-	}
-
-	static inline function isDigit(c:String):Bool
-		return c.length == 1 && c >= '0' && c <= '9';
-
-	static inline function isHex(c:String):Bool
-		return isDigit(c) || (c.length == 1 && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')));
-
-	static inline function isNameStart(c:String):Bool
-		return c.length == 1 && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_');
-
-	static inline function isNameChar(c:String):Bool
-		return isNameStart(c) || isDigit(c);
-
-	static function longLevel(s:String, i:Int):Int
-	{
-		if (s.charAt(i) != '[') return -1;
-		var j:Int = i + 1;
-		var lvl:Int = 0;
-		while (s.charAt(j) == '=')
-		{
-			lvl++;
-			j++;
-		}
-		return s.charAt(j) == '[' ? lvl : -1;
-	}
-
-	public static function parse(src:String):Array<CLStmt>
-	{
-		var ps:CLParser = new CLParser(lex(src));
-		var body:Array<CLStmt> = ps.block();
-		if (ps.cur().kind != 0) ps.fail('unexpected symbol');
-		return body;
-	}
-
-	public static function lex(src:String):Array<CLTok>
-	{
-		var out:Array<CLTok> = [];
-		var i:Int = 0;
-		var line:Int = 1;
-		var n:Int = src.length;
-		while (i < n)
-		{
-			var c:String = src.charAt(i);
-			if (c == '\n')
-			{
-				line++;
-				i++;
-				continue;
-			}
-			if (c == ' ' || c == '\t' || c == '\r')
-			{
-				i++;
-				continue;
-			}
-			if (c == '-' && src.charAt(i + 1) == '-')
-			{
-				i += 2;
-				var lvl:Int = longLevel(src, i);
-				if (lvl >= 0)
-				{
-					var close:String = ']' + StringTools.lpad('', '=', lvl) + ']';
-					var e:Int = src.indexOf(close, i);
-					var stop:Int = e < 0 ? n : e + close.length;
-					for (j in i...stop)
-						if (src.charAt(j) == '\n') line++;
-					i = stop;
-				}
-				else
-				{
-					while (i < n && src.charAt(i) != '\n')
-						i++;
-				}
-				continue;
-			}
-			if (c == '[')
-			{
-				var lv:Int = longLevel(src, i);
-				if (lv >= 0)
-				{
-					var cl:String = ']' + StringTools.lpad('', '=', lv) + ']';
-					var st:Int = i + lv + 2;
-					if (src.charAt(st) == '\r') st++;
-					if (src.charAt(st) == '\n')
-					{
-						st++;
-						line++;
-					}
-					var en:Int = src.indexOf(cl, st);
-					if (en < 0) throw 'unfinished long string';
-					var text:String = src.substring(st, en);
-					for (j in 0...text.length)
-						if (text.charAt(j) == '\n') line++;
-					out.push(new CLTok(3, text, 0, line));
-					i = en + cl.length;
-					continue;
-				}
-			}
-			if (c == '"' || c == "'")
-			{
-				var sb:StringBuf = new StringBuf();
-				i++;
-				while (i < n && src.charAt(i) != c)
-				{
-					var ch:String = src.charAt(i);
-					if (ch == '\\')
-					{
-						i++;
-						var esc:String = src.charAt(i);
-						if (esc == 'n') sb.add('\n');
-						else if (esc == 't') sb.add('\t');
-						else if (esc == 'r') sb.add('\r');
-						else sb.add(esc);
-					}
-					else
-					{
-						if (ch == '\n') line++;
-						sb.add(ch);
-					}
-					i++;
-				}
-				i++;
-				out.push(new CLTok(3, sb.toString(), 0, line));
-				continue;
-			}
-			if (isDigit(c) || (c == '.' && isDigit(src.charAt(i + 1))))
-			{
-				var j:Int = i;
-				if (c == '0' && (src.charAt(i + 1) == 'x' || src.charAt(i + 1) == 'X'))
-				{
-					j = i + 2;
-					while (isHex(src.charAt(j)))
-						j++;
-					var hv:Null<Int> = Std.parseInt(src.substring(i, j));
-					out.push(new CLTok(2, '', hv == null ? 0 : hv, line));
-				}
-				else
-				{
-					while (isDigit(src.charAt(j)))
-						j++;
-					if (src.charAt(j) == '.')
-					{
-						j++;
-						while (isDigit(src.charAt(j)))
-							j++;
-					}
-					if (src.charAt(j) == 'e' || src.charAt(j) == 'E')
-					{
-						var k:Int = j + 1;
-						if (src.charAt(k) == '+' || src.charAt(k) == '-') k++;
-						if (isDigit(src.charAt(k)))
-						{
-							j = k;
-							while (isDigit(src.charAt(j)))
-								j++;
-						}
-					}
-					out.push(new CLTok(2, '', Std.parseFloat(src.substring(i, j)), line));
-				}
-				i = j;
-				continue;
-			}
-			if (isNameStart(c))
-			{
-				var j2:Int = i + 1;
-				while (j2 < n && isNameChar(src.charAt(j2)))
-					j2++;
-				var w:String = src.substring(i, j2);
-				out.push(new CLTok(KEYWORDS.indexOf(w) >= 0 ? 5 : 1, w, 0, line));
-				i = j2;
-				continue;
-			}
-			var three:String = src.substr(i, 3);
-			var two:String = src.substr(i, 2);
-			if (three == '...')
-			{
-				out.push(new CLTok(4, three, 0, line));
-				i += 3;
-				continue;
-			}
-			if (two == '==' || two == '~=' || two == '<=' || two == '>=' || two == '..')
-			{
-				out.push(new CLTok(4, two, 0, line));
-				i += 2;
-				continue;
-			}
-			if ('+-*/%^#<>=(){}[];:,.'.indexOf(c) >= 0)
-			{
-				out.push(new CLTok(4, c, 0, line));
-				i++;
-				continue;
-			}
-			throw 'line ' + line + ': unexpected character ' + c;
-		}
-		out.push(new CLTok(0, '<eof>', 0, line));
-		return out;
-	}
-
-	function cur():CLTok
-		return toks[p];
-
-	function peek():CLTok
-		return toks[Std.int(Math.min(p + 1, toks.length - 1))];
-
-	function next():CLTok
-	{
-		var t:CLTok = toks[p];
-		if (p < toks.length - 1) p++;
-		return t;
-	}
-
-	function isSym(s:String):Bool
-	{
-		var t:CLTok = cur();
-		return t.kind == 4 && t.s == s;
-	}
-
-	function acceptSym(s:String):Bool
-	{
-		if (isSym(s))
-		{
-			next();
-			return true;
-		}
-		return false;
-	}
-
-	function acceptKw(s:String):Bool
-	{
-		var t:CLTok = cur();
-		if (t.kind == 5 && t.s == s)
-		{
-			next();
-			return true;
-		}
-		return false;
-	}
-
-	function fail(msg:String):Void
-	{
-		throw 'line ' + cur().line + ': ' + msg + ' near ' + cur().s;
-	}
-
-	function expectSym(s:String):Void
-	{
-		if (!acceptSym(s)) fail('expected ' + s);
-	}
-
-	function expectKw(s:String):Void
-	{
-		if (!acceptKw(s)) fail('expected ' + s);
-	}
-
-	function name():String
-	{
-		var t:CLTok = cur();
-		if (t.kind != 1) fail('name expected');
-		next();
-		return t.s;
-	}
-
-	function endsBlock(t:CLTok):Bool
-		return t.kind == 0 || (t.kind == 5 && (t.s == 'end' || t.s == 'else' || t.s == 'elseif' || t.s == 'until'));
-
-	function block():Array<CLStmt>
-	{
-		var out:Array<CLStmt> = [];
-		while (true)
-		{
-			var t:CLTok = cur();
-			if (endsBlock(t)) break;
-			if (t.kind == 4 && t.s == ';')
-			{
-				next();
-				continue;
-			}
-			if (t.kind == 5 && t.s == 'return')
-			{
-				next();
-				var exprs:Array<CLExpr> = [];
-				var c:CLTok = cur();
-				if (!(endsBlock(c) || (c.kind == 4 && c.s == ';'))) exprs = exprList();
-				acceptSym(';');
-				out.push(CLStmt.SReturn(exprs));
-				break;
-			}
-			out.push(statement());
-		}
-		return out;
-	}
-
-	function statement():CLStmt
-	{
-		var t:CLTok = cur();
-		if (t.kind == 5)
-		{
-			if (t.s == 'if') return ifStmt();
-			if (t.s == 'while')
-			{
-				next();
-				var wc:CLExpr = expr();
-				expectKw('do');
-				var wb:Array<CLStmt> = block();
-				expectKw('end');
-				return CLStmt.SWhile(wc, wb);
-			}
-			if (t.s == 'do')
-			{
-				next();
-				var db:Array<CLStmt> = block();
-				expectKw('end');
-				return CLStmt.SDo(db);
-			}
-			if (t.s == 'for') return forStmt();
-			if (t.s == 'repeat')
-			{
-				next();
-				var rb:Array<CLStmt> = block();
-				expectKw('until');
-				var rc:CLExpr = expr();
-				return CLStmt.SRepeat(rb, rc);
-			}
-			if (t.s == 'function') return funcStmt();
-			if (t.s == 'local') return localStmt();
-			if (t.s == 'break')
-			{
-				next();
-				return CLStmt.SBreak;
-			}
-		}
-		return exprStmt();
-	}
-
-	function ifStmt():CLStmt
-	{
-		next();
-		var conds:Array<CLExpr> = [];
-		var blocks:Array<Array<CLStmt>> = [];
-		var els:Array<CLStmt> = null;
-		conds.push(expr());
-		expectKw('then');
-		blocks.push(block());
-		while (true)
-		{
-			if (acceptKw('elseif'))
-			{
-				conds.push(expr());
-				expectKw('then');
-				blocks.push(block());
-			}
-			else if (acceptKw('else'))
-			{
-				els = block();
-				expectKw('end');
-				break;
-			}
-			else
-			{
-				expectKw('end');
-				break;
-			}
-		}
-		return CLStmt.SIf(conds, blocks, els);
-	}
-
-	function forStmt():CLStmt
-	{
-		next();
-		var n1:String = name();
-		if (isSym('='))
-		{
-			next();
-			var a:CLExpr = expr();
-			expectSym(',');
-			var b:CLExpr = expr();
-			var st:CLExpr = null;
-			if (acceptSym(',')) st = expr();
-			expectKw('do');
-			var nb:Array<CLStmt> = block();
-			expectKw('end');
-			return CLStmt.SNumFor(n1, a, b, st, nb);
-		}
-		var names:Array<String> = [n1];
-		while (acceptSym(','))
-			names.push(name());
-		expectKw('in');
-		var exprs:Array<CLExpr> = exprList();
-		expectKw('do');
-		var gb:Array<CLStmt> = block();
-		expectKw('end');
-		return CLStmt.SGenFor(names, exprs, gb);
-	}
-
-	function paramList():Array<String>
-	{
-		expectSym('(');
-		var out:Array<String> = [];
-		if (!isSym(')'))
-		{
-			out.push(name());
-			while (acceptSym(','))
-				out.push(name());
-		}
-		expectSym(')');
-		return out;
-	}
-
-	function funcStmt():CLStmt
-	{
-		next();
-		var target:CLExpr = CLExpr.EName(name());
-		var isMethod:Bool = false;
-		while (isSym('.') || isSym(':'))
-		{
-			var m:Bool = isSym(':');
-			next();
-			target = CLExpr.EIndex(target, CLExpr.EStr(name()));
-			if (m)
-			{
-				isMethod = true;
-				break;
-			}
-		}
-		var params:Array<String> = paramList();
-		if (isMethod) params.unshift('self');
-		var body:Array<CLStmt> = block();
-		expectKw('end');
-		return CLStmt.SFunc(target, params, body);
-	}
-
-	function localStmt():CLStmt
-	{
-		next();
-		if (acceptKw('function'))
-		{
-			var fname:String = name();
-			var params:Array<String> = paramList();
-			var body:Array<CLStmt> = block();
-			expectKw('end');
-			return CLStmt.SLocalFunc(fname, params, body);
-		}
-		var names:Array<String> = [name()];
-		while (acceptSym(','))
-			names.push(name());
-		var exprs:Array<CLExpr> = [];
-		if (acceptSym('=')) exprs = exprList();
-		return CLStmt.SLocal(names, exprs);
-	}
-
-	function exprStmt():CLStmt
-	{
-		var e:CLExpr = suffixed();
-		if (isSym('=') || isSym(','))
-		{
-			var targets:Array<CLExpr> = [e];
-			while (acceptSym(','))
-				targets.push(suffixed());
-			expectSym('=');
-			var exprs:Array<CLExpr> = exprList();
-			return CLStmt.SAssign(targets, exprs);
-		}
-		switch (e)
-		{
-			case CLExpr.ECall(_, _), CLExpr.EMethod(_, _, _):
-				return CLStmt.SCall(e);
-			default:
-				fail('syntax error');
-		}
-		return null;
-	}
-
-	function exprList():Array<CLExpr>
-	{
-		var out:Array<CLExpr> = [expr()];
-		while (acceptSym(','))
-			out.push(expr());
-		return out;
-	}
-
-	function expr():CLExpr
-		return sub(0);
-
-	function binInfo(t:CLTok):Array<Int>
-	{
-		if (t.kind == 5)
-		{
-			if (t.s == 'or') return [1, 1];
-			if (t.s == 'and') return [2, 2];
-			return null;
-		}
-		if (t.kind != 4) return null;
-		switch (t.s)
-		{
-			case '<', '>', '<=', '>=', '~=', '==':
-				return [3, 3];
-			case '..':
-				return [5, 4];
-			case '+', '-':
-				return [6, 6];
-			case '*', '/', '%':
-				return [7, 7];
-			case '^':
-				return [10, 9];
-			default:
-				return null;
-		}
-	}
-
-	function sub(limit:Int):CLExpr
-	{
-		var left:CLExpr;
-		var t:CLTok = cur();
-		if ((t.kind == 5 && t.s == 'not') || (t.kind == 4 && (t.s == '-' || t.s == '#')))
-		{
-			next();
-			left = CLExpr.EUn(t.s, sub(8));
-		}
-		else
-			left = simple();
-		while (true)
-		{
-			var o:CLTok = cur();
-			var info:Array<Int> = binInfo(o);
-			if (info == null || info[0] <= limit) break;
-			next();
-			var right:CLExpr = sub(info[1]);
-			left = CLExpr.EBin(o.s, left, right);
-		}
-		return left;
-	}
-
-	function simple():CLExpr
-	{
-		var t:CLTok = cur();
-		if (t.kind == 2)
-		{
-			next();
-			return CLExpr.ENum(t.n);
-		}
-		if (t.kind == 3)
-		{
-			next();
-			return CLExpr.EStr(t.s);
-		}
-		if (t.kind == 5)
-		{
-			if (t.s == 'nil')
-			{
-				next();
-				return CLExpr.ENil;
-			}
-			if (t.s == 'true')
-			{
-				next();
-				return CLExpr.ETrue;
-			}
-			if (t.s == 'false')
-			{
-				next();
-				return CLExpr.EFalse;
-			}
-			if (t.s == 'function')
-			{
-				next();
-				var params:Array<String> = paramList();
-				var body:Array<CLStmt> = block();
-				expectKw('end');
-				return CLExpr.EFunc(params, body);
-			}
-		}
-		if (t.kind == 4 && t.s == '{') return tableExpr();
-		return suffixed();
-	}
-
-	function suffixed():CLExpr
-	{
-		var t:CLTok = cur();
-		var e:CLExpr = null;
-		if (t.kind == 1)
-		{
-			next();
-			e = CLExpr.EName(t.s);
-		}
-		else if (t.kind == 4 && t.s == '(')
-		{
-			next();
-			var inner:CLExpr = expr();
-			expectSym(')');
-			e = CLExpr.EParen(inner);
-		}
-		else
-			fail('unexpected symbol');
-		while (true)
-		{
-			var c:CLTok = cur();
-			if (c.kind == 4)
-			{
-				if (c.s == '.')
-				{
-					next();
-					e = CLExpr.EIndex(e, CLExpr.EStr(name()));
-					continue;
-				}
-				if (c.s == '[')
-				{
-					next();
-					var k:CLExpr = expr();
-					expectSym(']');
-					e = CLExpr.EIndex(e, k);
-					continue;
-				}
-				if (c.s == ':')
-				{
-					next();
-					var m:String = name();
-					e = CLExpr.EMethod(e, m, callArgs());
-					continue;
-				}
-				if (c.s == '(' || c.s == '{')
-				{
-					e = CLExpr.ECall(e, callArgs());
-					continue;
-				}
-			}
-			else if (c.kind == 3)
-			{
-				e = CLExpr.ECall(e, callArgs());
-				continue;
-			}
-			break;
-		}
-		return e;
-	}
-
-	function callArgs():Array<CLExpr>
-	{
-		var t:CLTok = cur();
-		if (t.kind == 3)
-		{
-			next();
-			return [CLExpr.EStr(t.s)];
-		}
-		if (t.kind == 4 && t.s == '{') return [tableExpr()];
-		expectSym('(');
-		var args:Array<CLExpr> = [];
-		if (!isSym(')')) args = exprList();
-		expectSym(')');
-		return args;
-	}
-
-	function tableExpr():CLExpr
-	{
-		expectSym('{');
-		var pos:Array<CLExpr> = [];
-		var keys:Array<CLExpr> = [];
-		var vals:Array<CLExpr> = [];
-		while (!isSym('}'))
-		{
-			if (isSym('['))
-			{
-				next();
-				var k:CLExpr = expr();
-				expectSym(']');
-				expectSym('=');
-				keys.push(k);
-				vals.push(expr());
-			}
-			else if (cur().kind == 1 && peek().kind == 4 && peek().s == '=')
-			{
-				var n:String = name();
-				next();
-				keys.push(CLExpr.EStr(n));
-				vals.push(expr());
-			}
-			else
-				pos.push(expr());
-			if (!acceptSym(',') && !acceptSym(';')) break;
-		}
-		expectSym('}');
-		return CLExpr.ETable(pos, keys, vals);
-	}
-}
-
-class CLEngine
-{
-	public var root:CLScope = new CLScope();
-	public var errors:Int = 0;
-	public var lastError:String = '';
-
-	var api:String->Array<Dynamic>->Dynamic;
-	var steps:Int = 0;
-	var maxSteps:Int = 5000000;
-	var depth:Int = 0;
-	var retVals:Array<Dynamic> = [];
-	var lib:Map<String, Dynamic> = new Map();
-	var stringLib:CLTable = new CLTable();
-
-	public function new(apiFn:String->Array<Dynamic>->Dynamic)
-	{
-		api = apiFn;
-		buildLib();
-	}
-
-	public function load(src:String):Void
-	{
-		var body:Array<CLStmt> = CLParser.parse(src);
-		depth = 0;
-		for (s in body)
-		{
-			steps = 0;
-			maxSteps = 3000000;
-			try
-			{
-				if (exec(s, root) != 0) break;
-			}
-			catch (e:Dynamic)
-			{
-				errors++;
-				lastError = Std.string(e);
-			}
-		}
-	}
-
-	public function callTolerant(name:String, budget:Int):Void
-	{
-		var f:Dynamic = root.vars.get(name);
-		if (!Std.isOfType(f, CLFunc)) return;
-		var fn:CLFunc = cast f;
-		var sc:CLScope = new CLScope(fn.scope);
-		depth = 0;
-		for (s in fn.body)
-		{
-			steps = 0;
-			maxSteps = budget;
-			try
-			{
-				if (exec(s, sc) != 0) break;
-			}
-			catch (e:Dynamic)
-			{
-				errors++;
-				lastError = Std.string(e);
-				depth = 0;
-			}
-		}
-	}
-
-	public function call(name:String, args:Array<Dynamic>, budget:Int):Bool
-	{
-		var f:Dynamic = root.vars.get(name);
-		if (!Std.isOfType(f, CLFunc)) return false;
-		steps = 0;
-		maxSteps = budget;
-		depth = 0;
-		try
-		{
-			callValue(f, args);
-		}
-		catch (e:Dynamic)
-		{
-			errors++;
-			lastError = Std.string(e);
-			return false;
-		}
-		return true;
-	}
-
-	function execBlock(stmts:Array<CLStmt>, scope:CLScope):Int
-	{
-		for (s in stmts)
-		{
-			var r:Int = exec(s, scope);
-			if (r != 0) return r;
-		}
-		return 0;
-	}
-
-	function exec(s:CLStmt, sc:CLScope):Int
-	{
-		if (++steps > maxSteps) throw 'step limit reached';
-		switch (s)
-		{
-			case CLStmt.SLocal(names, exprs):
-				var vals:Array<Dynamic> = evalList(exprs, sc);
-				for (i in 0...names.length)
-					sc.vars.set(names[i], i < vals.length ? vals[i] : null);
-				return 0;
-			case CLStmt.SAssign(targets, exprs):
-				var avals:Array<Dynamic> = evalList(exprs, sc);
-				for (i in 0...targets.length)
-					assignTo(targets[i], i < avals.length ? avals[i] : null, sc);
-				return 0;
-			case CLStmt.SCall(e):
-				evalMulti(e, sc);
-				return 0;
-			case CLStmt.SIf(conds, blocks, els):
-				for (i in 0...conds.length)
-					if (truthy(eval(conds[i], sc))) return execBlock(blocks[i], new CLScope(sc));
-				if (els != null) return execBlock(els, new CLScope(sc));
-				return 0;
-			case CLStmt.SWhile(c, body):
-				while (truthy(eval(c, sc)))
-				{
-					var wr:Int = execBlock(body, new CLScope(sc));
-					if (wr == 1) break;
-					if (wr == 2) return 2;
-					if (++steps > maxSteps) throw 'step limit reached';
-				}
-				return 0;
-			case CLStmt.SRepeat(body, c):
-				while (true)
-				{
-					var inner:CLScope = new CLScope(sc);
-					var rr:Int = execBlock(body, inner);
-					if (rr == 1) break;
-					if (rr == 2) return 2;
-					if (truthy(eval(c, inner))) break;
-					if (++steps > maxSteps) throw 'step limit reached';
-				}
-				return 0;
-			case CLStmt.SNumFor(v, a, b, st, body):
-				var start:Float = toNum(eval(a, sc));
-				var stop:Float = toNum(eval(b, sc));
-				var stepv:Float = st == null ? 1.0 : toNum(eval(st, sc));
-				if (stepv == 0) throw "'for' step is zero";
-				var i:Float = start;
-				while (stepv > 0 ? i <= stop : i >= stop)
-				{
-					var fsc:CLScope = new CLScope(sc);
-					fsc.vars.set(v, i);
-					var fr:Int = execBlock(body, fsc);
-					if (fr == 1) break;
-					if (fr == 2) return 2;
-					if (++steps > maxSteps) throw 'step limit reached';
-					i += stepv;
-				}
-				return 0;
-			case CLStmt.SGenFor(names, exprs, body):
-				var init:Array<Dynamic> = evalList(exprs, sc);
-				var f:Dynamic = init.length > 0 ? init[0] : null;
-				var state:Dynamic = init.length > 1 ? init[1] : null;
-				var ctl:Dynamic = init.length > 2 ? init[2] : null;
-				while (true)
-				{
-					var rs:Array<Dynamic> = callValue(f, [state, ctl]);
-					var v1:Dynamic = rs.length > 0 ? rs[0] : null;
-					if (v1 == null) break;
-					ctl = v1;
-					var gsc:CLScope = new CLScope(sc);
-					for (i in 0...names.length)
-						gsc.vars.set(names[i], i < rs.length ? rs[i] : null);
-					var gr:Int = execBlock(body, gsc);
-					if (gr == 1) break;
-					if (gr == 2) return 2;
-					if (++steps > maxSteps) throw 'step limit reached';
-				}
-				return 0;
-			case CLStmt.SReturn(exprs):
-				retVals = evalList(exprs, sc);
-				return 2;
-			case CLStmt.SBreak:
-				return 1;
-			case CLStmt.SLocalFunc(name, params, body):
-				sc.vars.set(name, new CLFunc(params, body, sc));
-				return 0;
-			case CLStmt.SFunc(target, params, body):
-				assignTo(target, new CLFunc(params, body, sc), sc);
-				return 0;
-			case CLStmt.SDo(body):
-				return execBlock(body, new CLScope(sc));
-		}
-		return 0;
-	}
-
-	function findScope(n:String, sc:CLScope):CLScope
-	{
-		var s:CLScope = sc;
-		while (s != null)
-		{
-			if (s.vars.exists(n)) return s;
-			s = s.parent;
-		}
-		return null;
-	}
-
-	function assignTo(t:CLExpr, v:Dynamic, sc:CLScope):Void
-	{
-		switch (t)
-		{
-			case CLExpr.EName(n):
-				var s:CLScope = findScope(n, sc);
-				if (s != null) s.vars.set(n, v);
-				else root.vars.set(n, v);
-			case CLExpr.EIndex(o, k):
-				var obj:Dynamic = eval(o, sc);
-				var key:Dynamic = eval(k, sc);
-				if (!Std.isOfType(obj, CLTable)) throw 'attempt to index a ' + typeName(obj) + ' value';
-				var tb:CLTable = cast obj;
-				tb.set(key, v);
-			default:
-				throw 'cannot assign to expression';
-		}
-	}
-
-	function eval(e:CLExpr, sc:CLScope):Dynamic
-	{
-		if (++steps > maxSteps) throw 'step limit reached';
-		switch (e)
-		{
-			case CLExpr.ENil:
-				return null;
-			case CLExpr.ETrue:
-				return true;
-			case CLExpr.EFalse:
-				return false;
-			case CLExpr.ENum(v):
-				return v;
-			case CLExpr.EStr(s):
-				return s;
-			case CLExpr.EName(n):
-				var fs:CLScope = findScope(n, sc);
-				if (fs != null) return fs.vars.get(n);
-				return lib.get(n);
-			case CLExpr.EParen(x):
-				return eval(x, sc);
-			case CLExpr.EIndex(o, k):
-				return index(eval(o, sc), eval(k, sc));
-			case CLExpr.ECall(_, _), CLExpr.EMethod(_, _, _):
-				var r:Array<Dynamic> = evalMulti(e, sc);
-				return r.length > 0 ? r[0] : null;
-			case CLExpr.EFunc(params, body):
-				return new CLFunc(params, body, sc);
-			case CLExpr.ETable(pos, keys, vals):
-				var t:CLTable = new CLTable();
-				for (i in 0...pos.length)
-					t.set(i + 1, eval(pos[i], sc));
-				for (i in 0...keys.length)
-					t.set(eval(keys[i], sc), eval(vals[i], sc));
-				return t;
-			case CLExpr.EBin(op, a, b):
-				return binop(op, a, b, sc);
-			case CLExpr.EUn(op, a):
-				var uv:Dynamic = eval(a, sc);
-				if (op == 'not') return !truthy(uv);
-				if (op == '-') return -toNum(uv);
-				return lengthOf(uv);
-		}
-		return null;
-	}
-
-	function evalMulti(e:CLExpr, sc:CLScope):Array<Dynamic>
-	{
-		switch (e)
-		{
-			case CLExpr.ECall(f, args):
-				var argv:Array<Dynamic> = evalList(args, sc);
-				switch (f)
-				{
-					case CLExpr.EName(n):
-						if (findScope(n, sc) == null && !lib.exists(n)) return toList(api(n, argv));
-						return callValue(eval(f, sc), argv);
-					default:
-						return callValue(eval(f, sc), argv);
-				}
-			case CLExpr.EMethod(o, name, args):
-				var obj:Dynamic = eval(o, sc);
-				var margs:Array<Dynamic> = evalList(args, sc);
-				margs.unshift(obj);
-				if (Std.isOfType(obj, String)) return callValue(stringLib.get(name), margs);
-				if (!Std.isOfType(obj, CLTable)) throw 'attempt to index a ' + typeName(obj) + ' value';
-				var tb:CLTable = cast obj;
-				return callValue(tb.get(name), margs);
-			default:
-				return [eval(e, sc)];
-		}
-		return [];
-	}
-
-	function evalList(exprs:Array<CLExpr>, sc:CLScope):Array<Dynamic>
-	{
-		var out:Array<Dynamic> = [];
-		var n:Int = exprs.length;
-		for (i in 0...n)
-		{
-			if (i == n - 1)
-			{
-				var m:Array<Dynamic> = evalMulti(exprs[i], sc);
-				for (v in m)
-					out.push(v);
-			}
-			else
-				out.push(eval(exprs[i], sc));
-		}
-		return out;
-	}
-
-	function callValue(f:Dynamic, args:Array<Dynamic>):Array<Dynamic>
-	{
-		if (Std.isOfType(f, CLFunc))
-		{
-			var fn:CLFunc = cast f;
-			var sc:CLScope = new CLScope(fn.scope);
-			for (i in 0...fn.params.length)
-				sc.vars.set(fn.params[i], i < args.length ? args[i] : null);
-			if (depth > 150) throw 'stack overflow';
-			depth++;
-			var r:Int = 0;
-			try
-			{
-				r = execBlock(fn.body, sc);
-			}
-			catch (e:Dynamic)
-			{
-				depth--;
-				throw e;
-			}
-			depth--;
-			if (r == 2)
-			{
-				var rv:Array<Dynamic> = retVals;
-				retVals = [];
-				return rv;
-			}
-			return [];
-		}
-		if (Reflect.isFunction(f))
-		{
-			var nf:Array<Dynamic>->Dynamic = f;
-			return toList(nf(args));
-		}
-		throw 'attempt to call a ' + typeName(f) + ' value';
-	}
-
-	function toList(r:Dynamic):Array<Dynamic>
-	{
-		if (r == null) return [];
-		if (Std.isOfType(r, Array))
-		{
-			var l:Array<Dynamic> = r;
-			return l;
-		}
-		return [r];
-	}
-
-	function first(r:Array<Dynamic>):Dynamic
-		return r.length > 0 ? r[0] : null;
-
-	function index(o:Dynamic, k:Dynamic):Dynamic
-	{
-		if (Std.isOfType(o, CLTable))
-		{
-			var t:CLTable = cast o;
-			return t.get(k);
-		}
-		if (Std.isOfType(o, String)) return stringLib.get(k);
-		throw 'attempt to index a ' + typeName(o) + ' value';
-	}
-
-	function lengthOf(v:Dynamic):Dynamic
-	{
-		if (Std.isOfType(v, String))
-		{
-			var s:String = v;
-			return s.length;
-		}
-		if (Std.isOfType(v, CLTable))
-		{
-			var t:CLTable = cast v;
-			return t.len;
-		}
-		throw 'attempt to get length of a ' + typeName(v) + ' value';
-	}
-
-	function binop(op:String, a:CLExpr, b:CLExpr, sc:CLScope):Dynamic
-	{
-		if (op == 'and')
-		{
-			var l1:Dynamic = eval(a, sc);
-			return truthy(l1) ? eval(b, sc) : l1;
-		}
-		if (op == 'or')
-		{
-			var l2:Dynamic = eval(a, sc);
-			return truthy(l2) ? l2 : eval(b, sc);
-		}
-		var x:Dynamic = eval(a, sc);
-		var y:Dynamic = eval(b, sc);
-		switch (op)
-		{
-			case '+':
-				return toNum(x) + toNum(y);
-			case '-':
-				return toNum(x) - toNum(y);
-			case '*':
-				return toNum(x) * toNum(y);
-			case '/':
-				return toNum(x) / toNum(y);
-			case '%':
-				var d:Float = toNum(y);
-				var n:Float = toNum(x);
-				return n - ffloor(n / d) * d;
-			case '^':
-				return Math.pow(toNum(x), toNum(y));
-			case '..':
-				return concat(x, y);
-			case '==':
-				return eq(x, y);
-			case '~=':
-				return !eq(x, y);
-			case '<':
-				return lt(x, y);
-			case '>':
-				return lt(y, x);
-			case '<=':
-				return le(x, y);
-			case '>=':
-				return le(y, x);
-		}
-		throw 'bad operator ' + op;
-	}
-
-	function concat(x:Dynamic, y:Dynamic):String
-	{
-		if (x == null || y == null || !(Std.isOfType(x, String) || Std.isOfType(x, Float)) || !(Std.isOfType(y, String) || Std.isOfType(y, Float)))
-			throw 'attempt to concatenate a ' + typeName(x == null || !(Std.isOfType(x, String) || Std.isOfType(x, Float)) ? x : y) + ' value';
-		return tostr(x) + tostr(y);
-	}
-
-	function ffloor(f:Float):Float
-	{
-		if (f != f || Math.abs(f) > 1e9) return f;
-		return Math.floor(f);
-	}
-
-	function fceil(f:Float):Float
-	{
-		if (f != f || Math.abs(f) > 1e9) return f;
-		return Math.ceil(f);
-	}
-
-	function truthy(v:Dynamic):Bool
-	{
-		if (v == null) return false;
-		if (Std.isOfType(v, Bool)) return v == true;
-		return true;
-	}
-
-	function eq(a:Dynamic, b:Dynamic):Bool
-	{
-		if (a == null || b == null) return a == null && b == null;
-		if (Std.isOfType(a, Float) && Std.isOfType(b, Float))
-		{
-			var fa:Float = a;
-			var fb:Float = b;
-			return fa == fb;
-		}
-		if (Std.isOfType(a, String) && Std.isOfType(b, String))
-		{
-			var sa:String = a;
-			var sb:String = b;
-			return sa == sb;
-		}
-		if (Std.isOfType(a, Bool) && Std.isOfType(b, Bool)) return (a == true) == (b == true);
-		return a == b;
-	}
-
-	function lt(a:Dynamic, b:Dynamic):Bool
-	{
-		if (Std.isOfType(a, Float) && Std.isOfType(b, Float))
-		{
-			var fa:Float = a;
-			var fb:Float = b;
-			return fa < fb;
-		}
-		if (Std.isOfType(a, String) && Std.isOfType(b, String))
-		{
-			var sa:String = a;
-			var sb:String = b;
-			return sa < sb;
-		}
-		throw 'attempt to compare ' + typeName(a) + ' with ' + typeName(b);
-	}
-
-	function le(a:Dynamic, b:Dynamic):Bool
-	{
-		if (Std.isOfType(a, Float) && Std.isOfType(b, Float))
-		{
-			var fa:Float = a;
-			var fb:Float = b;
-			return fa <= fb;
-		}
-		if (Std.isOfType(a, String) && Std.isOfType(b, String))
-		{
-			var sa:String = a;
-			var sb:String = b;
-			return sa <= sb;
-		}
-		throw 'attempt to compare ' + typeName(a) + ' with ' + typeName(b);
-	}
-
-	function toNum(v:Dynamic):Float
-	{
-		if (Std.isOfType(v, Float))
-		{
-			var f:Float = v;
-			return f;
-		}
-		if (Std.isOfType(v, String))
-		{
-			var s:String = v;
-			var p:Float = Std.parseFloat(s);
-			if (!Math.isNaN(p)) return p;
-		}
-		throw 'attempt to perform arithmetic on a ' + typeName(v) + ' value';
-	}
-
-	function tostr(v:Dynamic):String
-	{
-		if (v == null) return 'nil';
-		if (Std.isOfType(v, Bool)) return v == true ? 'true' : 'false';
-		if (Std.isOfType(v, String))
-		{
-			var s:String = v;
-			return s;
-		}
-		if (Std.isOfType(v, Float)) return Std.string(v);
-		if (Std.isOfType(v, CLTable)) return 'table';
-		return 'function';
-	}
-
-	function typeName(v:Dynamic):String
-	{
-		if (v == null) return 'nil';
-		if (Std.isOfType(v, Bool)) return 'boolean';
-		if (Std.isOfType(v, Float)) return 'number';
-		if (Std.isOfType(v, String)) return 'string';
-		if (Std.isOfType(v, CLTable)) return 'table';
-		return 'function';
-	}
-
-	function reg(t:CLTable, name:String, f:Array<Dynamic>->Dynamic):Void
-	{
-		t.set(name, f);
-	}
-
-	function fixed(f:Float, p:Int):String
-	{
-		var m:Float = Math.pow(10, p);
-		var s:String = Std.string(Math.round(f * m) / m);
-		if (p > 0)
-		{
-			var dot:Int = s.indexOf('.');
-			if (dot < 0)
-			{
-				s += '.';
-				dot = s.length - 1;
-			}
-			while (s.length - dot - 1 < p)
-				s += '0';
-		}
-		return s;
-	}
-
-	function strFormat(a:Array<Dynamic>):Dynamic
-	{
-		var f:String = tostr(a[0]);
-		var out:StringBuf = new StringBuf();
-		var ai:Int = 1;
-		var i:Int = 0;
-		while (i < f.length)
-		{
-			var c:String = f.charAt(i);
-			if (c != '%')
-			{
-				out.add(c);
-				i++;
-				continue;
-			}
-			i++;
-			if (f.charAt(i) == '%')
-			{
-				out.add('%');
-				i++;
-				continue;
-			}
-			var spec:String = '';
-			while (i < f.length && '0123456789.-+ #'.indexOf(f.charAt(i)) >= 0)
-			{
-				spec += f.charAt(i);
-				i++;
-			}
-			var conv:String = f.charAt(i);
-			i++;
-			var v:Dynamic = a[ai];
-			ai++;
-			var prec:Int = -1;
-			var dot:Int = spec.indexOf('.');
-			if (dot >= 0)
-			{
-				var pv:Null<Int> = Std.parseInt(spec.substr(dot + 1));
-				prec = pv == null ? 0 : pv;
-			}
-			if (conv == 'd' || conv == 'i') out.add(Std.string(Std.int(toNum(v))));
-			else if (conv == 'f') out.add(fixed(toNum(v), prec < 0 ? 6 : prec));
-			else out.add(tostr(v));
-		}
-		return out.toString();
-	}
-
-	function buildLib():Void
-	{
-		var m:CLTable = new CLTable();
-		reg(m, 'floor', function(a:Array<Dynamic>):Dynamic return ffloor(toNum(a[0])));
-		reg(m, 'ceil', function(a:Array<Dynamic>):Dynamic return fceil(toNum(a[0])));
-		reg(m, 'sqrt', function(a:Array<Dynamic>):Dynamic return Math.sqrt(toNum(a[0])));
-		reg(m, 'abs', function(a:Array<Dynamic>):Dynamic return Math.abs(toNum(a[0])));
-		reg(m, 'sin', function(a:Array<Dynamic>):Dynamic return Math.sin(toNum(a[0])));
-		reg(m, 'cos', function(a:Array<Dynamic>):Dynamic return Math.cos(toNum(a[0])));
-		reg(m, 'tan', function(a:Array<Dynamic>):Dynamic return Math.tan(toNum(a[0])));
-		reg(m, 'rad', function(a:Array<Dynamic>):Dynamic return toNum(a[0]) * Math.PI / 180);
-		reg(m, 'deg', function(a:Array<Dynamic>):Dynamic return toNum(a[0]) * 180 / Math.PI);
-		reg(m, 'atan2', function(a:Array<Dynamic>):Dynamic return Math.atan2(toNum(a[0]), toNum(a[1])));
-		reg(m, 'atan', function(a:Array<Dynamic>):Dynamic return a.length > 1 ? Math.atan2(toNum(a[0]), toNum(a[1])) : Math.atan(toNum(a[0])));
-		reg(m, 'pow', function(a:Array<Dynamic>):Dynamic return Math.pow(toNum(a[0]), toNum(a[1])));
-		reg(m, 'log', function(a:Array<Dynamic>):Dynamic return Math.log(toNum(a[0])));
-		reg(m, 'exp', function(a:Array<Dynamic>):Dynamic return Math.exp(toNum(a[0])));
-		reg(m, 'max', function(a:Array<Dynamic>):Dynamic
-		{
-			var r:Float = toNum(a[0]);
-			for (i in 1...a.length)
-			{
-				var v:Float = toNum(a[i]);
-				if (v > r) r = v;
-			}
-			return r;
-		});
-		reg(m, 'min', function(a:Array<Dynamic>):Dynamic
-		{
-			var r:Float = toNum(a[0]);
-			for (i in 1...a.length)
-			{
-				var v:Float = toNum(a[i]);
-				if (v < r) r = v;
-			}
-			return r;
-		});
-		reg(m, 'fmod', function(a:Array<Dynamic>):Dynamic
-		{
-			var x:Float = toNum(a[0]);
-			var y:Float = toNum(a[1]);
-			var q:Float = x / y;
-			return x - (q < 0 ? fceil(q) : ffloor(q)) * y;
-		});
-		reg(m, 'random', function(a:Array<Dynamic>):Dynamic
-		{
-			if (a.length == 0) return Math.random();
-			var lo:Float = a.length > 1 ? toNum(a[0]) : 1;
-			var hi:Float = a.length > 1 ? toNum(a[1]) : toNum(a[0]);
-			return lo + ffloor(Math.random() * (hi - lo + 1));
-		});
-		m.set('pi', Math.PI);
-		m.set('huge', Math.POSITIVE_INFINITY);
-		lib.set('math', m);
-
-		reg(stringLib, 'len', function(a:Array<Dynamic>):Dynamic return tostr(a[0]).length);
-		reg(stringLib, 'lower', function(a:Array<Dynamic>):Dynamic return tostr(a[0]).toLowerCase());
-		reg(stringLib, 'upper', function(a:Array<Dynamic>):Dynamic return tostr(a[0]).toUpperCase());
-		reg(stringLib, 'rep', function(a:Array<Dynamic>):Dynamic
-		{
-			var s:String = tostr(a[0]);
-			var n:Int = Std.int(toNum(a[1]));
-			var sb:StringBuf = new StringBuf();
-			for (i in 0...n)
-				sb.add(s);
-			return sb.toString();
-		});
-		reg(stringLib, 'sub', function(a:Array<Dynamic>):Dynamic
-		{
-			var s:String = tostr(a[0]);
-			var l:Int = s.length;
-			var i:Int = a.length > 1 ? Std.int(toNum(a[1])) : 1;
-			var j:Int = a.length > 2 ? Std.int(toNum(a[2])) : -1;
-			if (i < 0) i = l + i + 1;
-			if (i < 1) i = 1;
-			if (j < 0) j = l + j + 1;
-			if (j > l) j = l;
-			if (i > j) return '';
-			return s.substring(i - 1, j);
-		});
-		reg(stringLib, 'format', strFormat);
-		lib.set('string', stringLib);
-
-		var tb:CLTable = new CLTable();
-		reg(tb, 'insert', function(a:Array<Dynamic>):Dynamic
-		{
-			var t:CLTable = cast a[0];
-			if (a.length >= 3)
-			{
-				var pos:Int = Std.int(toNum(a[1]));
-				var i:Int = t.len;
-				while (i >= pos)
-				{
-					t.set(i + 1, t.get(i));
-					i--;
-				}
-				t.set(pos, a[2]);
-			}
-			else
-				t.set(t.len + 1, a[1]);
-			return null;
-		});
-		reg(tb, 'remove', function(a:Array<Dynamic>):Dynamic
-		{
-			var t:CLTable = cast a[0];
-			var n:Int = t.len;
-			if (n == 0) return null;
-			var pos:Int = a.length > 1 ? Std.int(toNum(a[1])) : n;
-			var v:Dynamic = t.get(pos);
-			var i:Int = pos;
-			while (i < n)
-			{
-				t.set(i, t.get(i + 1));
-				i++;
-			}
-			t.set(n, null);
-			return v;
-		});
-		reg(tb, 'sort', function(a:Array<Dynamic>):Dynamic
-		{
-			var t:CLTable = cast a[0];
-			var cmp:Dynamic = a.length > 1 ? a[1] : null;
-			var arr:Array<Dynamic> = [for (i in 1...t.len + 1) t.get(i)];
-			arr.sort(function(x:Dynamic, y:Dynamic):Int
-			{
-				if (cmp != null)
-				{
-					if (truthy(first(callValue(cmp, [x, y])))) return -1;
-					if (truthy(first(callValue(cmp, [y, x])))) return 1;
-					return 0;
-				}
-				if (lt(x, y)) return -1;
-				if (lt(y, x)) return 1;
-				return 0;
-			});
-			for (i in 0...arr.length)
-				t.set(i + 1, arr[i]);
-			return null;
-		});
-		reg(tb, 'concat', function(a:Array<Dynamic>):Dynamic
-		{
-			var t:CLTable = cast a[0];
-			var sep:String = a.length > 1 ? tostr(a[1]) : '';
-			return [for (i in 1...t.len + 1) tostr(t.get(i))].join(sep);
-		});
-		lib.set('table', tb);
-
-		var ipairIter:Array<Dynamic>->Dynamic = function(a:Array<Dynamic>):Dynamic
-		{
-			var t:CLTable = cast a[0];
-			var i:Float = toNum(a[1]) + 1;
-			var v:Dynamic = t.get(i);
-			if (v == null) return [null];
-			return [i, v];
-		};
-		reg2('ipairs', function(a:Array<Dynamic>):Dynamic
-		{
-			if (!Std.isOfType(a[0], CLTable)) throw "bad argument #1 to 'ipairs' (table expected)";
-			return [ipairIter, a[0], 0];
-		});
-		reg2('pairs', function(a:Array<Dynamic>):Dynamic
-		{
-			if (!Std.isOfType(a[0], CLTable)) throw "bad argument #1 to 'pairs' (table expected)";
-			var t:CLTable = cast a[0];
-			var ks:Array<Dynamic> = t.keyList();
-			var idx:Int = 0;
-			var it:Array<Dynamic>->Dynamic = function(b:Array<Dynamic>):Dynamic
-			{
-				while (idx < ks.length)
-				{
-					var k:Dynamic = ks[idx];
-					idx++;
-					var v:Dynamic = t.get(k);
-					if (v != null) return [k, v];
-				}
-				return [null];
-			};
-			return [it, t, null];
-		});
-		reg2('type', function(a:Array<Dynamic>):Dynamic return typeName(a[0]));
-		reg2('tostring', function(a:Array<Dynamic>):Dynamic return tostr(a[0]));
-		reg2('tonumber', function(a:Array<Dynamic>):Dynamic
-		{
-			if (Std.isOfType(a[0], Float)) return a[0];
-			if (Std.isOfType(a[0], String))
-			{
-				var p:Float = Std.parseFloat(a[0]);
-				if (!Math.isNaN(p)) return p;
-			}
-			return null;
-		});
-		reg2('print', function(a:Array<Dynamic>):Dynamic return null);
-		reg2('setmetatable', function(a:Array<Dynamic>):Dynamic return a[0]);
-		reg2('unpack', function(a:Array<Dynamic>):Dynamic
-		{
-			var t:CLTable = cast a[0];
-			var out:Array<Dynamic> = [for (i in 1...t.len + 1) t.get(i)];
-			return out;
-		});
-	}
-
-	function reg2(name:String, f:Array<Dynamic>->Dynamic):Void
-	{
-		lib.set(name, f);
 	}
 }

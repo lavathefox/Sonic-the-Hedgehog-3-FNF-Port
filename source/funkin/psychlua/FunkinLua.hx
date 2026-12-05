@@ -515,6 +515,12 @@ class FunkinLua {
 					{
 						var variables = MusicBeatState.getVariables();
 						var originalTag:String = 'tween_' + LuaUtils.formatVariable(tag);
+						LuaUtils.scriptCallbacks.set(tag, {
+							start: myOptions != null ? myOptions.onStart : null,
+							update: myOptions != null ? myOptions.onUpdate : null,
+							complete: myOptions != null ? myOptions.onComplete : null,
+							args: [originalTag, vars]
+						});
 						variables.set(tag, FlxTween.tween(penisExam, values, duration, myOptions != null ? {
 							type: myOptions.type,
 							ease: myOptions.ease,
@@ -591,6 +597,7 @@ class FunkinLua {
 					var originalTag:String = tag;
 					tag = LuaUtils.formatVariable('tween_$tag');
 					var variables = MusicBeatState.getVariables();
+					LuaUtils.scriptCallbacks.set(tag, {complete: 'onTweenCompleted', args: [originalTag, vars]});
 					variables.set(tag, FlxTween.color(penisExam, duration, curColor, CoolUtil.colorFromString(targetColor), {ease: LuaUtils.getTweenEaseByString(ease),
 						onComplete: function(twn:FlxTween)
 						{
@@ -664,6 +671,7 @@ class FunkinLua {
 
 			var originalTag:String = tag;
 			tag = LuaUtils.formatVariable('timer_$tag');
+			LuaUtils.scriptCallbacks.set(tag, {complete: 'onTimerCompleted', args: [originalTag]});
 			variables.set(tag, new FlxTimer().start(time, function(tmr:FlxTimer)
 			{
 				if(tmr.finished) variables.remove(tag);
@@ -1599,6 +1607,10 @@ class FunkinLua {
 				Lua_helper.add_callback(lua, name, func);
 		}
 
+		#if sys
+		gens.GensLuaState.install(lua);
+		#end
+
 		try{
 			var isString:Bool = !FileSystem.exists(scriptName);
 			var result:Dynamic = null;
@@ -1710,6 +1722,7 @@ class FunkinLua {
 			{
 				var originalTag:String = tag;
 				tag = LuaUtils.formatVariable('tween_$tag');
+				LuaUtils.scriptCallbacks.set(tag, {complete: 'onTweenCompleted', args: [originalTag, vars]});
 				variables.set(tag, FlxTween.tween(target, tweenValue, duration, {ease: LuaUtils.getTweenEaseByString(ease),
 					onComplete: function(twn:FlxTween)
 					{
@@ -1739,6 +1752,7 @@ class FunkinLua {
 			LuaUtils.cancelTween(tag);
 
 			var variables = MusicBeatState.getVariables();
+			LuaUtils.scriptCallbacks.set(tag, {complete: 'onTweenCompleted', args: [originalTag]});
 			variables.set(tag, FlxTween.tween(strumNote, data, duration, {ease: LuaUtils.getTweenEaseByString(ease),
 				onComplete: function(twn:FlxTween)
 				{

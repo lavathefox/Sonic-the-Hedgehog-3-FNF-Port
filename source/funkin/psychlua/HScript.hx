@@ -541,9 +541,24 @@ class CustomInterp extends crowplexus.hscript.Interp
 		return inst;
 	}
 
+	public var scriptVars:Map<String, Dynamic> = new Map<String, Dynamic>();
+
 	public function new()
 	{
 		super();
+	}
+
+	override public function expr(e:crowplexus.hscript.Expr):Dynamic
+	{
+		var result:Dynamic = super.expr(e);
+		if (depth == 0)
+			switch (crowplexus.hscript.Tools.expr(e))
+			{
+				case EVar(n, _, _, isConst):
+					if (isConst != true) scriptVars.set(n, locals.get(n));
+				default:
+			}
+		return result;
 	}
 
 	override function fcall(o:Dynamic, funcToRun:String, args:Array<Dynamic>):Dynamic {

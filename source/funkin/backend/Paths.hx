@@ -681,6 +681,25 @@ class Paths
 	}
 	#end
 
+	public static function soundFromKey(file:String):Sound
+	{
+		var result:Sound = currentTrackedSounds.get(file);
+		try
+		{
+			#if sys
+			if (result == null && FileSystem.exists(file) && !FileSystem.isDirectory(file))
+				result = Sound.fromFile(file);
+			#end
+			if (result == null && OpenFlAssets.exists(file, SOUND))
+				result = OpenFlAssets.getSound(file);
+		}
+		catch (e:Dynamic) {}
+		if (result == null) return null;
+		currentTrackedSounds.set(file, result);
+		localTrackedAssets.push(file);
+		return result;
+	}
+
 	public static function returnSound(key:String, ?path:String, ?modsAllowed:Bool = true, ?beepOnNull:Bool = true):Sound
 	{
 		var file:String = getPath(Language.getFileTranslation(key) + '.' + SOUND_EXT, SOUND, path, modsAllowed);

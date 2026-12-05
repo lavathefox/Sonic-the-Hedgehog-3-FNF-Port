@@ -7,6 +7,7 @@ import backend.Song;
 import backend.WeekData;
 import flixel.FlxG;
 import flixel.FlxState;
+import gens.GensRuntime.LiveRuntime;
 import haxe.Json;
 import haxe.crypto.Sha256;
 import haxe.io.Path;
@@ -26,7 +27,7 @@ typedef StateInfo =
 
 class GensSaveState
 {
-	public static inline var VERSION:Int = 4;
+	public static inline var VERSION:Int = 5;
 	public static inline var MIN_VERSION:Int = 1;
 
 	static inline var FORMAT:String = "gens-state";
@@ -49,6 +50,7 @@ class GensSaveState
 	static var pendingPlay:Dynamic = null;
 	static var pendingMusic:Dynamic = null;
 	static var pendingScene:Dynamic = null;
+	static var pendingRuntime:Dynamic = null;
 	static var previousPlay:PlayState = null;
 	static var playWait:Int = 0;
 	static var musicWait:Int = 0;
@@ -58,6 +60,8 @@ class GensSaveState
 	static var liveLoad:Bool = false;
 
 	static var memory:Map<Int, String> = new Map();
+	static var liveStore:Map<String, {token:String, live:LiveRuntime}> = new Map();
+	static var serial:Int = 0;
 	static var rewindBuffer:Array<Dynamic> = [];
 	static var rewindTick:Int = 0;
 
@@ -105,7 +109,9 @@ class GensSaveState
 		var text:String = null;
 		try
 		{
-			text = pack(capture());
+			var body:Dynamic = capture();
+			text = pack(body);
+			keepLive(file(slot), body.token);
 		}
 		catch (e:Dynamic) {}
 		if (text == null) return say("STATE " + slot + " SAVE FAILED");
@@ -122,7 +128,9 @@ class GensSaveState
 		var text:String = null;
 		try
 		{
-			text = pack(capture());
+			var body:Dynamic = capture();
+			text = pack(body);
+			keepLive(path, body.token);
 		}
 		catch (e:Dynamic) {}
 
@@ -177,7 +185,7 @@ class GensSaveState
 				rewindBuffer = [];
 				break;
 			}
-			var ok = restoreInPlace(p);
+			var ok = restoreInPlace(p, null, p.runtime, p.live);
 			rewindTick = 0;
 			return say(ok ? "REWIND" : "REWIND FAILED", ok);
 		}
@@ -195,10 +203,14 @@ class GensSaveState
 		clearPlay();
 		pendingMusic = null;
 		pendingScene = null;
+		pendingRuntime = null;
 	}
 
 	public static function update():Void
 	{
+		GensMusic.track();
+		dropStale();
+
 		if (pendingPlay != null)
 		{
 			var pi = PlayState.instance;
@@ -209,23 +221,29 @@ class GensSaveState
 				applyPlayStats(pi, pendingPlay);
 				applyLive(pi, pendingPlay);
 				if (pendingScene != null) GensSnapshot.restore(pendingScene);
+				GensRuntime.restore(pendingRuntime, null, sceneSkip());
 				clearPlay();
 			}
 		}
 		else if (pendingScene != null)
 		{
 			if (--sceneWait <= 0)
+			{
 				pendingScene = null;
+				pendingRuntime = null;
+			}
 			else if (FlxG.state != null && Std.string(pendingScene.cls) == Type.getClassName(Type.getClass(FlxG.state)) && ++sceneSettle >= SCENE_SETTLE)
 			{
 				GensSnapshot.restore(pendingScene);
+				GensRuntime.restore(pendingRuntime, null, sceneSkip());
 				pendingScene = null;
+				pendingRuntime = null;
 			}
 		}
 
-		if (pendingMusic != null && --musicWait <= 0)
+		if (pendingMusic != null && pendingScene == null && --musicWait <= 0)
 		{
-			restoreMusic(pendingMusic);
+			GensMusic.restore(pendingMusic);
 			pendingMusic = null;
 		}
 
@@ -245,6 +263,7 @@ class GensSaveState
 	{
 		pendingPlay = null;
 		pendingScene = null;
+		pendingRuntime = null;
 		previousPlay = null;
 	}
 
@@ -308,10 +327,6 @@ class GensSaveState
 	{
 		var cls:String = FlxG.state != null ? Type.getClassName(Type.getClass(FlxG.state)) : null;
 
-		var music:Dynamic = null;
-		if (FlxG.sound.music != null && FlxG.sound.music.playing)
-			music = {time: FlxG.sound.music.time, volume: FlxG.sound.music.volume};
-
 		return {
 			version: VERSION,
 			rom: romFile,
@@ -319,9 +334,11 @@ class GensSaveState
 			stateClass: cls,
 			slot: Save.currentSlot,
 			progress: Json.parse(Json.stringify(Save.data)),
-			music: music,
+			music: GensMusic.capture(),
 			play: capturePlay(),
-			scene: GensSnapshot.capture(sceneSkip())
+			scene: GensSnapshot.capture(sceneSkip()),
+			token: Date.now().getTime() + ":" + (++serial) + ":" + Std.random(0x7fffffff),
+			runtime: GensRuntime.capture(sceneSkip())
 		};
 	}
 
@@ -373,6 +390,7 @@ class GensSaveState
 			notes: captureNotes(pi),
 			events: captureEvents(pi),
 			cam: captureCamera(pi),
+			zooming: prop(pi, "camZooming") == true,
 			chars: {bf: captureChar(prop(pi, "boyfriend")), dad: captureChar(prop(pi, "dad")), gf: captureChar(prop(pi, "gf"))}
 		};
 	}
@@ -556,11 +574,13 @@ class GensSaveState
 	{
 		liveLoad = false;
 		pendingScene = null;
+		pendingRuntime = null;
+		var live = findLive(body.token);
 		if (!restoreProgress(body)) return false;
 
 		if (body.play != null)
 		{
-			if (sameSong(body.play) && restoreInPlace(body.play, body.scene))
+			if (sameSong(body.play) && restoreInPlace(body.play, body.scene, body.runtime, live))
 			{
 				liveLoad = true;
 				resume();
@@ -571,6 +591,7 @@ class GensSaveState
 			if (restorePlay(body.play))
 			{
 				pendingScene = body.scene;
+				pendingRuntime = body.runtime;
 				resume();
 				pendingMusic = null;
 				return true;
@@ -580,7 +601,8 @@ class GensSaveState
 		{
 			if (GensSnapshot.restore(body.scene) > 1)
 			{
-				restoreMusic(body.music);
+				GensRuntime.restore(body.runtime, live, sceneSkip());
+				GensMusic.restore(body.music);
 				liveLoad = true;
 				resume();
 				pendingMusic = null;
@@ -593,6 +615,7 @@ class GensSaveState
 		pendingMusic = body.music;
 		musicWait = MUSIC_DELAY;
 		pendingScene = body.scene;
+		pendingRuntime = body.runtime;
 		sceneSettle = 0;
 		sceneWait = SCENE_TIMEOUT;
 		FlxG.switchState(next);
@@ -610,7 +633,7 @@ class GensSaveState
 			&& Mods.currentModDirectory == Std.string(p.mod);
 	}
 
-	static function restoreInPlace(p:Dynamic, ?scene:Dynamic):Bool
+	static function restoreInPlace(p:Dynamic, ?scene:Dynamic, ?runtime:Dynamic, ?live:LiveRuntime):Bool
 	{
 		var pi:Dynamic = PlayState.instance;
 		if (pi == null) return false;
@@ -645,6 +668,7 @@ class GensSaveState
 			Conductor.songPosition = pos;
 			applyPlayStats(PlayState.instance, p);
 			applyLive(pi, p);
+			GensRuntime.restore(runtime, live, sceneSkip());
 			return true;
 		}
 		catch (e:Dynamic) {}
@@ -809,6 +833,8 @@ class GensSaveState
 		}
 		catch (e:Dynamic) {}
 
+		if (p.zooming != null) put(pi, "camZooming", p.zooming == true);
+
 		var st:Dynamic = p.steps;
 		if (st != null)
 		{
@@ -880,6 +906,9 @@ class GensSaveState
 
 		var play:Dynamic = capturePlay();
 		if (play == null) return;
+
+		play.runtime = GensRuntime.captureScripts();
+		play.live = GensRuntime.captureLive(sceneSkip());
 
 		if (rewindBuffer.length > 0 && Std.string(rewindBuffer[0].song) != Std.string(play.song)) rewindBuffer = [];
 
@@ -1004,14 +1033,22 @@ class GensSaveState
 		catch (e:Dynamic) {}
 	}
 
-	static function restoreMusic(m:Dynamic):Void
+	static function keepLive(key:String, token:String):Void
+		liveStore.set(key, {token: token, live: GensRuntime.captureLive(sceneSkip())});
+
+	static function findLive(token:Dynamic):LiveRuntime
 	{
-		try
-		{
-			var music = FlxG.sound.music;
-			if (music == null || m == null || m.time == null) return;
-			if (m.time < music.length) music.time = m.time;
-		}
-		catch (e:Dynamic) {}
+		if (token == null) return null;
+		for (entry in liveStore)
+			if (entry.token == token) return entry.live;
+		return null;
+	}
+
+	static function dropStale():Void
+	{
+		for (key in [for (k in liveStore.keys()) k])
+			if (liveStore.get(key).live.owner != FlxG.state) liveStore.remove(key);
+
+		if (rewindBuffer.length > 0 && rewindBuffer[0].live.owner != FlxG.state) clearRewind();
 	}
 }

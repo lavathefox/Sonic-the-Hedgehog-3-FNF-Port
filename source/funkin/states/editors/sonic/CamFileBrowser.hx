@@ -1,11 +1,12 @@
 package states.editors.sonic;
 
+import flixel.FlxBasic;
 import flixel.FlxCamera;
 import flixel.group.FlxGroup;
 import backend.Sonic3Storage;
 import haxe.io.Path;
 
-typedef BrowserEntry =
+typedef CamBrowserEntry =
 {
 	var name:String;
 	var dir:Bool;
@@ -28,7 +29,7 @@ class CamFileBrowser extends FlxGroup
 
 	var dir:String = '';
 	var exts:Array<String> = [];
-	var entries:Array<BrowserEntry> = [];
+	var entries:Array<CamBrowserEntry> = [];
 	var scrollIdx:Int = 0;
 	var skipFrame:Bool = false;
 	var errorMsg:String = '';
@@ -41,6 +42,9 @@ class CamFileBrowser extends FlxGroup
 	var countText:FlxText;
 	var rowBg:Array<FlxSprite> = [];
 	var rowText:Array<FlxText> = [];
+	var scrollBar:FlxSprite;
+	var cursor:Int = -1;
+	var hoverIdx:Int = -1;
 
 	var pressActive:Bool = false;
 	var dragging:Bool = false;
@@ -75,7 +79,7 @@ class CamFileBrowser extends FlxGroup
 
 		for (i in 0...visibleRows)
 		{
-			var bg:FlxSprite = new FlxSprite(BX + 8, LIST_TOP + i * rowH).makeGraphic(BW - 16, rowH - 1, 0xFF1E1E2C);
+			var bg:FlxSprite = new FlxSprite(BX + 8, LIST_TOP + i * rowH).makeGraphic(BW - 16, rowH - 1, FlxColor.WHITE);
 			bg.visible = false;
 			rowBg.push(bg);
 			reg(bg);
@@ -90,11 +94,16 @@ class CamFileBrowser extends FlxGroup
 			reg(t);
 		}
 
+		scrollBar = new FlxSprite(BX + BW - 14, LIST_TOP).makeGraphic(6, 1, FlxColor.WHITE);
+		scrollBar.color = 0xFF6A6AA0;
+		reg(scrollBar);
+
 		var by:Int = BY + BH - 50;
 		var btnH:Int = 38;
 		regBtn(new CamBtn(BX + 16, by, 'Up', goUp, 100, btnH));
 		regBtn(new CamBtn(BX + 124, by, 'Mods', function() setDir(norm(Sonic3Storage.getModsFolder())), 110, btnH));
 		regBtn(new CamBtn(BX + 242, by, 'Root', function() setDir(norm(Sonic3Storage.getRoot())), 110, btnH));
+		regBtn(new CamBtn(BX + 360, by, 'Refresh', refresh, 110, btnH));
 		regBtn(new CamBtn(BX + BW - 136, by, 'Cancel', cancel, 120, btnH, 0xFF8A2036));
 
 		visible = false;
@@ -172,8 +181,17 @@ class CamFileBrowser extends FlxGroup
 	{
 		dir = d;
 		scrollIdx = 0;
+		cursor = -1;
+		hoverIdx = -1;
 		readEntries();
 		layoutRows();
+	}
+
+	function refresh()
+	{
+		var keep:Int = scrollIdx;
+		setDir(dir);
+		scrollTo(keep);
 	}
 
 	function matches(name:String):Bool
@@ -182,7 +200,7 @@ class CamFileBrowser extends FlxGroup
 		return exts.contains(Path.extension(name).toLowerCase());
 	}
 
-	function cmp(a:BrowserEntry, b:BrowserEntry):Int
+	function cmp(a:CamBrowserEntry, b:CamBrowserEntry):Int
 	{
 		var x:String = a.name.toLowerCase();
 		var y:String = b.name.toLowerCase();
@@ -196,8 +214,8 @@ class CamFileBrowser extends FlxGroup
 		#if sys
 		try
 		{
-			var dirs:Array<BrowserEntry> = [];
-			var files:Array<BrowserEntry> = [];
+			var dirs:Array<CamBrowserEntry> = [];
+			var files:Array<CamBrowserEntry> = [];
 			for (n in FileSystem.readDirectory(dir))
 			{
 				var isDir:Bool = false;
@@ -235,8 +253,7 @@ class CamFileBrowser extends FlxGroup
 			rowText[i].visible = has;
 			if (!has) continue;
 
-			var e:BrowserEntry = entries[idx];
-			rowBg[i].color = e.dir ? 0xFF26304A : (i % 2 == 0 ? 0xFF1E1E2C : 0xFF222232);
+			var e:CamBrowserEntry = entries[idx];
 			var s:String = e.dir ? '> ' + e.name + '/' : '   ' + e.name;
 			if (rowText[i].text != s) rowText[i].text = s;
 		}
@@ -246,6 +263,68 @@ class CamFileBrowser extends FlxGroup
 			rowText[0].visible = true;
 			rowText[0].text = errorMsg != '' ? errorMsg : '(empty folder)';
 		}
+
+		paintRows();
+		layoutScrollBar();
+	}
+
+	function paintRows()
+	{
+		for (i in 0...visibleRows)
+		{
+			var idx:Int = scrollIdx + i;
+			if (idx >= entries.length) continue;
+			if (idx == cursor) rowBg[i].color = 0xFF2E7DB8;
+			else if (idx == hoverIdx) rowBg[i].color = 0xFF3A3A58;
+			else if (entries[idx].dir) rowBg[i].color = 0xFF26304A;
+			else rowBg[i].color = i % 2 == 0 ? 0xFF1E1E2C : 0xFF242436;
+		}
+	}
+
+	function layoutScrollBar()
+	{
+		var total:Int = entries.length;
+		scrollBar.visible = total > visibleRows;
+		if (!scrollBar.visible) return;
+
+		var track:Float = visibleRows * rowH;
+		var size:Float = Math.max(24, track * visibleRows / total);
+		scrollBar.setGraphicSize(6, Std.int(size));
+		scrollBar.updateHitbox();
+		scrollBar.y = LIST_TOP + (track - size) * scrollIdx / (total - visibleRows);
+	}
+
+	function moveCursor(step:Int)
+	{
+		if (entries.length == 0) return;
+		var from:Int = cursor < 0 ? scrollIdx - (step > 0 ? 1 : -1) : cursor;
+		cursor = Std.int(Math.max(0, Math.min(entries.length - 1, from + step)));
+
+		if (cursor < scrollIdx) scrollTo(cursor);
+		else if (cursor >= scrollIdx + visibleRows) scrollTo(cursor - visibleRows + 1);
+		paintRows();
+	}
+
+	function handleKeys():Bool
+	{
+		if (FlxG.keys.justPressed.UP) moveCursor(-1);
+		if (FlxG.keys.justPressed.DOWN) moveCursor(1);
+		if (FlxG.keys.justPressed.PAGEUP) moveCursor(-visibleRows);
+		if (FlxG.keys.justPressed.PAGEDOWN) moveCursor(visibleRows);
+		if (FlxG.keys.justPressed.HOME) moveCursor(-entries.length);
+		if (FlxG.keys.justPressed.END) moveCursor(entries.length);
+		if (FlxG.keys.justPressed.F5) refresh();
+		if (FlxG.keys.justPressed.BACKSPACE)
+		{
+			goUp();
+			return true;
+		}
+		if (FlxG.keys.justPressed.ENTER && cursor >= 0)
+		{
+			tapRow(cursor);
+			return true;
+		}
+		return false;
 	}
 
 	function scrollTo(v:Int)
@@ -260,7 +339,7 @@ class CamFileBrowser extends FlxGroup
 	function tapRow(idx:Int)
 	{
 		if (idx < 0 || idx >= entries.length) return;
-		var e:BrowserEntry = entries[idx];
+		var e:CamBrowserEntry = entries[idx];
 		if (e.dir)
 		{
 			setDir(dir + e.name + '/');
@@ -299,11 +378,23 @@ class CamFileBrowser extends FlxGroup
 			return;
 		}
 
+		if (handleKeys()) return;
+
 		var mx:Float = FlxG.mouse.x;
 		var my:Float = FlxG.mouse.y;
 		var inList:Bool = mx >= BX + 8 && mx < BX + BW - 8 && my >= LIST_TOP && my < LIST_TOP + visibleRows * rowH;
 
 		if (inList && FlxG.mouse.wheel != 0) scrollTo(scrollIdx - FlxG.mouse.wheel * 3);
+
+		var over:Int = -1;
+		#if !mobile
+		if (inList) over = scrollIdx + Std.int((my - LIST_TOP) / rowH);
+		#end
+		if (over != hoverIdx)
+		{
+			hoverIdx = over;
+			paintRows();
+		}
 
 		if (FlxG.mouse.justPressed && inList)
 		{

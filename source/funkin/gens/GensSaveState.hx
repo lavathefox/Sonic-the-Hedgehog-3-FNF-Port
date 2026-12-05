@@ -26,12 +26,14 @@ typedef StateInfo =
 
 class GensSaveState
 {
-	public static inline var VERSION:Int = 3;
+	public static inline var VERSION:Int = 4;
 	public static inline var MIN_VERSION:Int = 1;
 
 	static inline var FORMAT:String = "gens-state";
 	static inline var PLAY_TIMEOUT:Int = 3600;
 	static inline var MUSIC_DELAY:Int = 3;
+	static inline var SCENE_SETTLE:Int = 3;
+	static inline var SCENE_TIMEOUT:Int = 180;
 	static inline var REWIND_EVERY:Int = 90;
 	static inline var REWIND_MAX:Int = 40;
 
@@ -46,9 +48,12 @@ class GensSaveState
 
 	static var pendingPlay:Dynamic = null;
 	static var pendingMusic:Dynamic = null;
+	static var pendingScene:Dynamic = null;
 	static var previousPlay:PlayState = null;
 	static var playWait:Int = 0;
 	static var musicWait:Int = 0;
+	static var sceneWait:Int = 0;
+	static var sceneSettle:Int = 0;
 	static var recovered:Bool = false;
 	static var liveLoad:Bool = false;
 
@@ -157,7 +162,7 @@ class GensSaveState
 		return say(ok ? "STATE LOADED: " + label + (liveLoad ? " (LIVE)" : "") + (recovered ? " (BACKUP)" : "") : "STATE LOAD FAILED", ok);
 	}
 
-		public static function rewind():Bool
+	public static function rewind():Bool
 	{
 		var pi = PlayState.instance;
 		if (busy || pi == null || !Std.isOfType(FlxG.state, PlayState)) return say("NOTHING TO REWIND");
@@ -189,6 +194,7 @@ class GensSaveState
 	{
 		clearPlay();
 		pendingMusic = null;
+		pendingScene = null;
 	}
 
 	public static function update():Void
@@ -202,7 +208,18 @@ class GensSaveState
 			{
 				applyPlayStats(pi, pendingPlay);
 				applyLive(pi, pendingPlay);
+				if (pendingScene != null) GensSnapshot.restore(pendingScene);
 				clearPlay();
+			}
+		}
+		else if (pendingScene != null)
+		{
+			if (--sceneWait <= 0)
+				pendingScene = null;
+			else if (FlxG.state != null && Std.string(pendingScene.cls) == Type.getClassName(Type.getClass(FlxG.state)) && ++sceneSettle >= SCENE_SETTLE)
+			{
+				GensSnapshot.restore(pendingScene);
+				pendingScene = null;
 			}
 		}
 
@@ -227,11 +244,12 @@ class GensSaveState
 	static function clearPlay():Void
 	{
 		pendingPlay = null;
+		pendingScene = null;
 		previousPlay = null;
 	}
 
 	static function canCapture():Bool
-		return FlxG.state != null && !Std.isOfType(FlxG.state, LoadingState) && pendingPlay == null && pendingMusic == null;
+		return FlxG.state != null && !Std.isOfType(FlxG.state, LoadingState) && pendingPlay == null && pendingMusic == null && pendingScene == null;
 
 	static function fnum(v:Dynamic, def:Float = 0):Float
 	{
@@ -302,8 +320,16 @@ class GensSaveState
 			slot: Save.currentSlot,
 			progress: Json.parse(Json.stringify(Save.data)),
 			music: music,
-			play: capturePlay()
+			play: capturePlay(),
+			scene: GensSnapshot.capture(sceneSkip())
 		};
+	}
+
+	static function sceneSkip():Array<Dynamic>
+	{
+		var pi = PlayState.instance;
+		if (pi == null || !Std.isOfType(FlxG.state, PlayState)) return [];
+		return [prop(pi, "notes"), prop(pi, "grpNoteSplashes")];
 	}
 
 	static function capturePlay():Dynamic
@@ -341,6 +367,9 @@ class GensSaveState
 			played: pi.totalPlayed,
 			notesHit: pi.totalNotesHit,
 			ratings: ratings,
+			bpm: prop(Conductor, "bpm"),
+			speed: prop(pi, "songSpeed"),
+			steps: {step: prop(pi, "curStep"), beat: prop(pi, "curBeat"), section: prop(pi, "curSection"), decStep: prop(pi, "curDecStep"), decBeat: prop(pi, "curDecBeat")},
 			notes: captureNotes(pi),
 			events: captureEvents(pi),
 			cam: captureCamera(pi),
@@ -526,11 +555,12 @@ class GensSaveState
 	static function apply(body:Dynamic):Bool
 	{
 		liveLoad = false;
+		pendingScene = null;
 		if (!restoreProgress(body)) return false;
 
 		if (body.play != null)
 		{
-			if (sameSong(body.play) && restoreInPlace(body.play))
+			if (sameSong(body.play) && restoreInPlace(body.play, body.scene))
 			{
 				liveLoad = true;
 				resume();
@@ -540,6 +570,18 @@ class GensSaveState
 
 			if (restorePlay(body.play))
 			{
+				pendingScene = body.scene;
+				resume();
+				pendingMusic = null;
+				return true;
+			}
+		}
+		else if (body.scene != null && FlxG.state != null && !Std.isOfType(FlxG.state, PlayState) && !Std.isOfType(FlxG.state, LoadingState))
+		{
+			if (GensSnapshot.restore(body.scene) > 1)
+			{
+				restoreMusic(body.music);
+				liveLoad = true;
 				resume();
 				pendingMusic = null;
 				return true;
@@ -550,6 +592,9 @@ class GensSaveState
 		resume();
 		pendingMusic = body.music;
 		musicWait = MUSIC_DELAY;
+		pendingScene = body.scene;
+		sceneSettle = 0;
+		sceneWait = SCENE_TIMEOUT;
 		FlxG.switchState(next);
 		return true;
 	}
@@ -565,15 +610,17 @@ class GensSaveState
 			&& Mods.currentModDirectory == Std.string(p.mod);
 	}
 
-	static function restoreInPlace(p:Dynamic):Bool
+	static function restoreInPlace(p:Dynamic, ?scene:Dynamic):Bool
 	{
 		var pi:Dynamic = PlayState.instance;
 		if (pi == null) return false;
 
 		try
 		{
+			applyTempo(pi, p);
 			if (!restoreNotes(pi, p.notes)) return false;
 			restoreEvents(pi, p.events);
+			if (scene != null) GensSnapshot.restore(scene);
 
 			var pos:Float = fnum(p.position);
 			var music = FlxG.sound.music;
@@ -604,7 +651,28 @@ class GensSaveState
 		return false;
 	}
 
-		static function restoreNotes(pi:Dynamic, list:Array<Dynamic>):Bool
+	static function applyTempo(pi:Dynamic, p:Dynamic):Void
+	{
+		try
+		{
+			if (p.bpm != null)
+			{
+				var bpm:Float = fnum(p.bpm);
+				if (bpm > 0 && fnum(prop(Conductor, "bpm")) != bpm)
+				{
+					if (Reflect.field(Conductor, "changeBPM") != null)
+						call(Conductor, "changeBPM", [bpm]);
+					else
+						put(Conductor, "bpm", bpm);
+				}
+			}
+
+			if (p.speed != null) put(pi, "songSpeed", fnum(p.speed, 1));
+		}
+		catch (e:Dynamic) {}
+	}
+
+	static function restoreNotes(pi:Dynamic, list:Array<Dynamic>):Bool
 	{
 		var noteCls:Class<Dynamic> = Type.resolveClass("objects.Note");
 		if (noteCls == null || list == null) return false;
@@ -708,7 +776,7 @@ class GensSaveState
 			ev.push({strumTime: fnum(e.t), event: Std.string(e.e), value1: Std.string(e.v1), value2: Std.string(e.v2)});
 	}
 
-		static function applyLive(pi:Dynamic, p:Dynamic):Void
+	static function applyLive(pi:Dynamic, p:Dynamic):Void
 	{
 		if (pi == null || p == null) return;
 
@@ -740,6 +808,16 @@ class GensSaveState
 			}
 		}
 		catch (e:Dynamic) {}
+
+		var st:Dynamic = p.steps;
+		if (st != null)
+		{
+			if (st.step != null) put(pi, "curStep", Std.int(fnum(st.step)));
+			if (st.beat != null) put(pi, "curBeat", Std.int(fnum(st.beat)));
+			if (st.section != null) put(pi, "curSection", Std.int(fnum(st.section)));
+			if (st.decStep != null) put(pi, "curDecStep", fnum(st.decStep));
+			if (st.decBeat != null) put(pi, "curDecBeat", fnum(st.decBeat));
+		}
 
 		var chars:Dynamic = p.chars;
 		if (chars != null)
@@ -864,7 +942,7 @@ class GensSaveState
 		return new Sonic3TitleStateV2();
 	}
 
-		static function restorePlay(p:Dynamic):Bool
+	static function restorePlay(p:Dynamic):Bool
 	{
 		try
 		{
@@ -931,7 +1009,7 @@ class GensSaveState
 		try
 		{
 			var music = FlxG.sound.music;
-			if (music == null || m.time == null) return;
+			if (music == null || m == null || m.time == null) return;
 			if (m.time < music.length) music.time = m.time;
 		}
 		catch (e:Dynamic) {}

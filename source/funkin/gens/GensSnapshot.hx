@@ -203,7 +203,7 @@ class GensSnapshot
 		var frame:Int = Std.int(num(a.f));
 		if (frame >= 0 && frame < cur.numFrames) cur.curFrame = frame;
 		cur.paused = a.p == true;
-		cur.finished = a.fin == true;
+		@:privateAccess cur.finished = a.fin == true;
 	}
 
 	static function captureCameras():Array<Dynamic>

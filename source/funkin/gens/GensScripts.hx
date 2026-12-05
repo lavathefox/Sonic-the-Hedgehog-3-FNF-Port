@@ -8,6 +8,7 @@ import psychlua.FunkinLua;
 import psychlua.HScript;
 #end
 
+@:access(crowplexus.iris.Iris)
 class GensScripts
 {
 	public static function capture():Dynamic

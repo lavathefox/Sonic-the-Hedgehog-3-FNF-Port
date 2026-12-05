@@ -22,6 +22,8 @@ typedef LuaTweenOptions = {
 
 class LuaUtils
 {
+	public static var scriptCallbacks:Map<String, Dynamic> = new Map<String, Dynamic>();
+
 	public static final Function_Stop:String = "##PSYCHLUA_FUNCTIONSTOP";
 	public static final Function_Continue:String = "##PSYCHLUA_FUNCTIONCONTINUE";
 	public static final Function_StopLua:String = "##PSYCHLUA_FUNCTIONSTOPLUA";

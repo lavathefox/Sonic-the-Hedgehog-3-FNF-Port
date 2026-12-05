@@ -424,6 +424,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		buildMenuBar();
 		buildPopup();
 
+		if (FlxG.save.data.camEditorChartDir != null) lastChartDir = FlxG.save.data.camEditorChartDir;
+
 		browser = new CamFileBrowser(overlayCam, touchMode ? 46 : 30);
 		add(browser);
 
@@ -1953,7 +1955,6 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 		fill(tx(songLen), 0, 2, TL_H, 0xFF666688);
 
-		// Evaluate the camera once per sample and reuse it for all four curve lanes
 		var samples:Int = Std.int(tlW / 2);
 		var sampled:Array<CamValue> = [for (i in 0...samples) evalAt(timeAt(i * 2))];
 		for (lane in 0...LANES.length)
@@ -2335,7 +2336,6 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			k.t = r2(nearestBeat(k.t));
 		sortKeys();
 
-		// When two keyframes land on the same beat the later one wins
 		var out:Array<CamKey> = [];
 		for (k in keys)
 		{
@@ -2348,7 +2348,6 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		changed('Keyframes snapped to beats', true);
 	}
 
-	/** Changes the focus of the selected keyframe and recalculates the offset so the camera view does not change. */
 	function retargetSel(f:String)
 	{
 		if (sel < 0 || sel >= keys.length)
@@ -3051,7 +3050,12 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		var root:Dynamic = Json.parse(raw);
 		var s:Dynamic = (root.song == null || Std.isOfType(root.song, String)) ? root : root.song;
 
-		if (path != null) lastChartDir = Path.directory(path.split('\\').join('/')) + '/';
+		if (path != null)
+		{
+			lastChartDir = Path.directory(path.split('\\').join('/')) + '/';
+			FlxG.save.data.camEditorChartDir = lastChartDir;
+			FlxG.save.flush();
+		}
 
 		var nm:String = Std.isOfType(s.song, String) ? s.song : '';
 		if (nm == '' && path != null) nm = Path.withoutExtension(Path.withoutDirectory(path));
@@ -3158,6 +3162,14 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function openData()
 	{
+		#if sys
+		try
+		{
+			ensureDir(outDir());
+		}
+		catch (e:Dynamic) {}
+		#end
+
 		pickFile('Open Camera Data', ['json'], outDir(), function(path:String, data:String)
 		{
 			try
@@ -3941,6 +3953,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	override function destroy()
 	{
 		ClientPrefs.toggleVolumeKeys(true);
+		autoSave();
 		if (inst != null) inst.destroy();
 		if (voices != null) voices.destroy();
 

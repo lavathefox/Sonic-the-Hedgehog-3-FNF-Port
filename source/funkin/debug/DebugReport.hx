@@ -1,8 +1,9 @@
 package debug;
 
 import backend.Sonic3Storage;
+import debug.tools.BuildInfo;
+import debug.tools.ObjectCensus;
 import haxe.io.Path;
-import lime.app.Application;
 import lime.system.Clipboard;
 import util.SystemUtil;
 
@@ -16,7 +17,8 @@ class DebugReport
 
 		out.add('=== Sonic 3 FNF Port debug report ===\n');
 		out.add('Date: ' + Date.now().toString() + '\n');
-		out.add('Version: ' + gameVersion() + '\n');
+		out.add('Version: ' + BuildInfo.gameVersion() + '\n');
+		out.add(BuildInfo.describe() + '\n');
 		out.add('Uptime: ' + Math.round(SystemUtil.getUptime()) + ' s\n\n');
 
 		out.add('-- Device --\n');
@@ -56,6 +58,10 @@ class DebugReport
 			out.add('Textures: ' + MemoryMonitor.textureCount + ' (~' + MemoryMonitor.formatBytes(MemoryMonitor.textureBytes) + ')\n');
 
 		out.add('Leak suspected: ' + (MemoryMonitor.leakSuspected ? 'YES' : 'no') + '\n');
+
+		out.add('\n-- Objects --\n');
+		ObjectCensus.scan();
+		out.add(ObjectCensus.summary(8) + '\n');
 
 		out.add('\n-- Performance --\n');
 		final counter:Null<FPSCounter> = FPSCounter.instance;
@@ -133,18 +139,5 @@ class DebugReport
 
 		return folders;
 	}
-
-	static function gameVersion():String
-	{
-		try
-		{
-			final meta = Application.current.meta;
-
-			if (meta != null && meta.exists('version'))
-				return meta.get('version');
-		}
-		catch (e:Dynamic) {}
-
-		return 'unknown';
-	}
 }
+

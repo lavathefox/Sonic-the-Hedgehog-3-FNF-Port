@@ -1,6 +1,9 @@
 package debug;
 
 import debug.Profiler.ProfilerSection;
+import debug.tools.BuildInfo;
+import debug.tools.ObjectCensus;
+import debug.tools.OverlayOrder;
 import flixel.FlxG;
 import haxe.Timer;
 import openfl.Lib;
@@ -131,6 +134,11 @@ class FPSCounter extends Sprite
 		addEventListener(Event.ENTER_FRAME, onEnterFrame);
 	}
 
+	public function raise():Bool
+	{
+		return OverlayOrder.raise(this);
+	}
+
 	public function cycleMode():Void
 	{
 		mode = (mode + 1) % 4;
@@ -213,6 +221,8 @@ class FPSCounter extends Sprite
 			return;
 		}
 
+		raise();
+
 		final now:Float = Timer.stamp();
 		final dt:Float = now - lastStamp;
 		lastStamp = now;
@@ -266,7 +276,10 @@ class FPSCounter extends Sprite
 		MemoryMonitor.update();
 
 		if (mode == DebugMode.FULL)
+		{
 			DeviceMonitor.update();
+			ObjectCensus.update();
+		}
 
 		if (Timer.stamp() > noticeUntil)
 			notice = '';
@@ -377,6 +390,8 @@ class FPSCounter extends Sprite
 		lines.push('Quality: ' + PerformanceGovernor.level.label() + (PerformanceGovernor.running ? ' (' + PerformanceGovernor.lastReason + ')' : ' (governor off)'));
 
 		lines.push(backend.Optimizer.describe());
+		lines.push(ObjectCensus.summary(3));
+		lines.push(BuildInfo.describe());
 
 		final device:String = DeviceMonitor.deviceLine();
 
@@ -521,6 +536,7 @@ class FPSCounter extends Sprite
 
 	function onAddedToStage(_:Event):Void
 	{
+		raise();
 		applyScale();
 		positionOverlay();
 

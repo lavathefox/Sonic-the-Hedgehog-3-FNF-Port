@@ -19,10 +19,6 @@ typedef LimitReport =
 	var droppedSprites:Array<Int>;
 }
 
-/**
- * Simula os limites de sprites do VDP: 80 por quadro e 20 por linha (H40),
- * ou 64 e 16 (H32), alem do limite de pixels por linha.
- */
 class SpriteLimiter
 {
 	public static function analyze(sprites:Array<SpriteBox>, h40:Bool = true, screenHeight:Int = 224):LimitReport

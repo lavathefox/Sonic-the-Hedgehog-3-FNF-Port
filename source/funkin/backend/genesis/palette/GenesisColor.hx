@@ -1,9 +1,5 @@
 package backend.genesis.palette;
 
-/**
- * Cores de 9 bits (3 bits por canal) do VDP e os niveis reais do DAC
- * nos modos normal, shadow e highlight.
- */
 class GenesisColor
 {
 	public static inline var MODE_NORMAL:Int = 0;
@@ -21,7 +17,6 @@ class GenesisColor
 		return LEVELS_NORMAL;
 	}
 
-	/** Indice (0-7) do nivel de hardware mais proximo de um canal de 8 bits. */
 	public static function nearestIndex(value:Int, levels:Array<Int>):Int
 	{
 		var best:Int = 0;
@@ -38,11 +33,9 @@ class GenesisColor
 		return best;
 	}
 
-	/** Monta a palavra de CRAM (----BBB-GGG-RRR-) a partir de canais de 3 bits. */
 	public static inline function toCram(r3:Int, g3:Int, b3:Int):Int
 		return ((b3 & 7) << 9) | ((g3 & 7) << 5) | ((r3 & 7) << 1);
 
-	/** ARGB de 32 bits -> palavra de CRAM. */
 	public static function fromArgb(argb:Int):Int
 	{
 		var r:Int = nearestIndex((argb >> 16) & 0xFF, LEVELS_NORMAL);
@@ -51,7 +44,6 @@ class GenesisColor
 		return toCram(r, g, b);
 	}
 
-	/** Palavra de CRAM -> ARGB opaco, no modo pedido. */
 	public static function toArgb(cram:Int, mode:Int = MODE_NORMAL):Int
 	{
 		var levels:Array<Int> = levelsFor(mode);
@@ -61,7 +53,6 @@ class GenesisColor
 		return (0xFF << 24) | (r << 16) | (g << 8) | b;
 	}
 
-	/** Reduz um ARGB para a cor que o Mega Drive realmente mostraria. Mantem o alpha. */
 	public static function quantize(argb:Int, mode:Int = MODE_NORMAL):Int
 	{
 		var alpha:Int = (argb >> 24) & 0xFF;

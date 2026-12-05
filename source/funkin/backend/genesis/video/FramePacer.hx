@@ -1,9 +1,5 @@
 package backend.genesis.video;
 
-/**
- * Acumulador de tempo para rodar logica em passos fixos de 60 Hz (NTSC) ou 50 Hz (PAL),
- * independente do framerate do jogo.
- */
 class FramePacer
 {
 	public var pal:Bool;
@@ -18,7 +14,6 @@ class FramePacer
 	public inline function frameTime():Float
 		return VDPTiming.frameSeconds(pal);
 
-	/** Quantos quadros emulados devem rodar para esse `elapsed` (segundos). */
 	public function step(elapsed:Float):Int
 	{
 		accumulator += elapsed;
@@ -29,11 +24,10 @@ class FramePacer
 			accumulator -= ft;
 			steps++;
 		}
-		if (accumulator >= ft) accumulator = 0; // descarta atraso acumulado
+		if (accumulator >= ft) accumulator = 0;
 		return steps;
 	}
 
-	/** Progresso (0-1) ate o proximo quadro, util para interpolar. */
 	public inline function alpha():Float
 		return accumulator / frameTime();
 

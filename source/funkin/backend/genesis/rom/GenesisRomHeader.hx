@@ -2,7 +2,6 @@ package backend.genesis.rom;
 
 import haxe.io.Bytes;
 
-/** Leitura do cabecalho de uma ROM de Mega Drive (offset 0x100) e checagem do checksum. */
 class GenesisRomHeader
 {
 	public var valid:Bool = false;
@@ -28,7 +27,6 @@ class GenesisRomHeader
 	inline function get_checksumOk():Bool
 		return valid && checksum == computedChecksum;
 
-	/** ROMs .smd tem 512 bytes de cabecalho extra e blocos intercalados (deinterleave nao implementado). */
 	public static function isSmd(rom:Bytes):Bool
 		return rom.length > 512 && (rom.length - 512) % 16384 == 0 && rom.get(8) == 0xAA && rom.get(9) == 0xBB;
 
@@ -56,7 +54,6 @@ class GenesisRomHeader
 		return h;
 	}
 
-	/** Soma de palavras de 16 bits de 0x200 ate o fim da ROM, modulo 0x10000. */
 	public static function calculateChecksum(rom:Bytes, romEnd:Int):Int
 	{
 		var end:Int = romEnd + 1;

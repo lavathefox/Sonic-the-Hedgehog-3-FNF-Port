@@ -1,6 +1,5 @@
 package backend.genesis.memory;
 
-/** Mapa de enderecos do 68000 no Mega Drive (barramento de 24 bits). */
 class GenesisMemoryMap
 {
 	public static inline var ROM_START:Int = 0x000000;
@@ -33,7 +32,6 @@ class GenesisMemoryMap
 		return "Nao mapeado";
 	}
 
-	/** Porta do VDP/PSG dentro da janela 0xC000xx. */
 	public static function describeVdpPort(address:Int):String
 	{
 		var p:Int = address & 0x1F;
@@ -47,7 +45,6 @@ class GenesisMemoryMap
 	public static inline function isWorkRam(address:Int):Bool
 		return (address & 0xFFFFFF) >= RAM_START;
 
-	/** Offset dentro dos 64 KB de Work RAM (considera o espelhamento). */
 	public static inline function workRamOffset(address:Int):Int
 		return address & 0xFFFF;
 }

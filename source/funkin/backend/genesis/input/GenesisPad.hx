@@ -3,10 +3,6 @@ package backend.genesis.input;
 import flixel.FlxG;
 import flixel.input.keyboard.FlxKey;
 
-/**
- * Controle de 3 ou 6 botoes. Mapeia teclado para os bits do pad e reproduz
- * a leitura da porta (ativo em nivel baixo, selecionada pelo pino TH).
- */
 class GenesisPad
 {
 	public static inline var UP:Int = 0x001;
@@ -47,7 +43,6 @@ class GenesisPad
 		keys.set(MODE, [FlxKey.SHIFT]);
 	}
 
-	/** Mascara dos botoes pressionados agora (bit = 1 pressionado). */
 	public function pressedMask():Int
 	{
 		if (FlxG.keys == null) return 0;
@@ -59,10 +54,6 @@ class GenesisPad
 		return sixButton ? mask : (mask & 0xFF);
 	}
 
-	/**
-	 * Valor lido da porta do controle (bits em nivel baixo = pressionado).
-	 * TH alto: C B Direita Esquerda Baixo Cima. TH baixo: Start A 0 0 Baixo Cima.
-	 */
 	public static function readPort(th:Bool, mask:Int):Int
 	{
 		var v:Int = (~mask) & 0x03;

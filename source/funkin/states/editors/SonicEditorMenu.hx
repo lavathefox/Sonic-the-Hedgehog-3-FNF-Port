@@ -23,6 +23,7 @@ import states.editors.sonic.ModPackEditorState;
 import states.editors.sonic.AchievementEditorState;
 import states.editors.sonic.ColorPaletteEditorState;
 import states.editors.sonic.CreditsEditorState;
+import states.editors.sonic.StagePhysicsEditorState;
 
 typedef EditorEntry =
 {
@@ -194,6 +195,8 @@ class SonicEditorMenu extends MusicBeatState
 				'EDIT CHARACTERS ANIMATIONS OFFSETS AND ICONS', 'EDITE PERSONAGENS ANIMACOES OFFSETS E ICONES', 'EDITA PERSONAJES ANIMACIONES OFFSETS E ICONOS'),
 			entry('stage', 'STAGE EDITOR', 'EDITOR DE STAGE', 'EDITOR DE ESCENARIO',
 				'PLACE AND EDIT STAGE OBJECTS AND LAYERS', 'POSICIONE E EDITE OBJETOS E CAMADAS', 'COLOCA Y EDITA OBJETOS Y CAPAS'),
+			entry('physics', 'STAGE PHYSICS EDITOR', 'EDITOR DE FISICA DO STAGE', 'EDITOR DE FISICA DEL ESCENARIO',
+				'DRAW GROUND SLOPES LOOPS WALLS BLOCKS AND RINGS', 'DESENHE CHAO RAMPAS LOOPS PAREDES BLOCOS E RINGS', 'DIBUJA SUELO RAMPAS LOOPS PAREDES BLOQUES Y RINGS'),
 			entry('camera', 'CAMERA EDITOR', 'EDITOR DE CAMERA', 'EDITOR DE CAMARA',
 				'KEYFRAME CAMERA POSITION ZOOM AND ANGLE', 'KEYFRAMES DE POSICAO ZOOM E ANGULO', 'KEYFRAMES DE POSICION ZOOM Y ANGULO'),
 			entry('anim', 'ANIMATION OFFSETS', 'OFFSETS DE ANIMACAO', 'OFFSETS DE ANIMACION',
@@ -529,6 +532,8 @@ class SonicEditorMenu extends MusicBeatState
 				LoadingState.loadAndSwitchState(new CharacterEditorState(Character.DEFAULT_CHARACTER, false));
 			case 'stage':
 				LoadingState.loadAndSwitchState(new StageEditorState());
+			case 'physics':
+				MusicBeatState.switchState(new StagePhysicsEditorState());
 			case 'camera':
 				MusicBeatState.switchState(new CameraEditorState());
 			case 'anim':

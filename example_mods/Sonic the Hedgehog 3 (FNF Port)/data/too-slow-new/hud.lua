@@ -18,11 +18,21 @@ local pitchDropTime = 3
 local endDelay = 1.7
 
 local scoreCountUp = true
+local countUpSpeed = 12
+local dropRollTime = 0.6
 local popups = true
 local holdScore = true
 local holdPerSecond = 250
 local holdGrace = 0.1
 local ratingScores = {sick = 350, good = 200, bad = 100, shit = 50}
+
+local pbot1 = true
+local pbotMax = 500
+local pbotMin = 9.0
+local pbotOffset = 54.99
+local pbotSlope = 0.080
+local pbotPerfect = 5.0
+local pbotMiss = 160.0
 
 local ringBonus = 10
 local maxRings = 999
@@ -45,7 +55,7 @@ local alignRight = false
 local scoreDigits = 6
 local ringDigits = 3
 
-local debugMode = true
+local debugMode = false
 
 local timeLayoutFile = 'data/hud_time_layout.txt'
 local timeShift = {0, 0}
@@ -83,8 +93,7 @@ local frozenAt = nil
 local pitchOn, pitchTime = false, 0
 
 local shownScore, popupId = 0, 0
-local pending = {}
-local holdTimer, holdAccum, holdTotal, lastBase = 0, 0, 0, 0
+local holdTimer, holdAccum, dropRoll = 0, 0, 0
 
 local blinkClock, blinkRed = 0, false
 local redColor, whiteColor = 0, 0
@@ -96,17 +105,11 @@ local exists = {}
 
 local songStarted, preTime = false, 0
 
--- Set to true when the countdown is blocked and started manually later.
--- While waiting, the HUD stays hidden and the timer does not run.
 local countdownBlocked = true
--- Optional: hide the HUD until the countdown starts (off by default, because a
--- custom countdown may never fire onCountdownStarted and the HUD would stay hidden)
 local hideUntilCountdown = false
 local waitingCountdown = hideUntilCountdown and countdownBlocked
 local countdownStarted = false
 
--- Set by the player physics script when the player falls into a pit.
--- A void death ignores the ring shield.
 voidDeath = false
 
 genieInfLives, genieInfRings, genieHideHud = false, false, false
@@ -119,7 +122,6 @@ genieNoPopups, genieNoPalette = false, false
 local timeHold = nil
 local lastSetLives, lastSetRings, palOff = 0, 0, false
 
--- Sprite tag of the playable character (published by the physics script)
 local function playerTag()
 	return camPlayerName or 'boyfriend'
 end
@@ -171,6 +173,17 @@ local function loadPrefs()
 	genesisPalette = genesisPalette and pref('sonicGenesisPalette', true) ~= false
 end
 
+local function loadRatingScores()
+	for i = 0, 3 do
+		local name = getProperty('ratingsData[' .. i .. '].name')
+		local score = getProperty('ratingsData[' .. i .. '].score')
+
+		if type(name) == 'string' and type(score) == 'number' then
+			ratingScores[name:lower()] = score
+		end
+	end
+end
+
 local function img(name)
 	if hasImage(folder .. name) then return folder .. name end
 	return 'hud/' .. name
@@ -196,7 +209,6 @@ local function letterPath(c)
 	return img('letershud/' .. c)
 end
 
-local numFont = {scale = 3, gap = 24, path = numPath}
 local scoreFont = {scale = 3, gap = 24, path = numPath, field = scoreDigits}
 local ringFont = {scale = 3, gap = 24, path = numPath, field = ringDigits}
 local timeFont = {scale = 3, gap = 24, path = numPath}
@@ -213,7 +225,6 @@ end
 
 local saveName = 'sonicHUD'
 
--- Native Psych save data: survives song restarts and works on every platform
 local function initLivesSave()
 	initSaveData(saveName, saveName)
 end
@@ -223,7 +234,6 @@ local function saveLives(n)
 	setDataFromSave(saveName, 'lives', n)
 	flushSaveData(saveName)
 
-	-- The file is kept as a secondary copy (other scripts/states may read it)
 	local ok = saveFile(livesPath(true), tostring(n))
 	log('lives saved: ' .. n .. ' (file: ' .. tostring(ok) .. ')')
 end
@@ -231,7 +241,6 @@ end
 local function loadLives()
 	initLivesSave()
 
-	-- Save data wins; the file is only used if there is no save data yet
 	local n = tonumber(getDataFromSave(saveName, 'lives', nil))
 
 	if n == nil then
@@ -555,6 +564,17 @@ local function popup(dir, value)
 	end
 end
 
+local function scoreNotePBOT1(msTiming)
+	local absTiming = math.abs(msTiming)
+
+	if absTiming < pbotPerfect then return pbotMax end
+	if absTiming > pbotMiss then return math.floor(pbotMin) end
+
+	local factor = 1.0 - (1.0 / (1.0 + math.exp(-pbotSlope * (absTiming - pbotOffset))))
+
+	return math.floor(pbotMax * factor + pbotMin)
+end
+
 local function soundLength(tag)
 	local len = runHaxeCode([[
 		try {
@@ -754,6 +774,20 @@ local function checkScoreLife(score)
 	end
 end
 
+local function coversActive()
+	return type(getVar('vsliceHolding')) == 'number'
+end
+
+local function isHolding()
+	local held = getVar('vsliceHolding')
+
+	if type(held) == 'number' then
+		return held > 0
+	end
+
+	return holdTimer > 0
+end
+
 local function updateLife()
 	if not showLives or genieHideHud or genieHideLives then
 		clearText('soniclife')
@@ -772,8 +806,10 @@ end
 local function updateScore(elapsed)
 	local score = getProperty('songScore')
 
-	if scoreCountUp and holdTimer > 0 then
-		shownScore = shownScore + (score - shownScore) * math.min(1, elapsed * 12)
+	dropRoll = math.max(0, dropRoll - elapsed)
+
+	if scoreCountUp and (isHolding() or dropRoll > 0) then
+		shownScore = shownScore + (score - shownScore) * math.min(1, elapsed * countUpSpeed)
 		if math.abs(score - shownScore) < 1 then shownScore = score end
 	else
 		shownScore = score
@@ -821,7 +857,6 @@ local function updateHurt(elapsed)
 	flicker = not flicker
 	setProperty(target .. '.visible', flicker)
 
-	-- Real invincibility: health can't drop below the shield value
 	if getProperty('health') < ringShieldHealth then
 		setProperty('health', ringShieldHealth)
 	end
@@ -868,6 +903,7 @@ function onCreate()
 end
 
 function onCreatePost()
+	loadRatingScores()
 	applyPalette()
 end
 
@@ -878,8 +914,12 @@ end
 
 function onSongStart()
 	songStarted = true
-	waitingCountdown = false -- safety net in case onCountdownStarted never fired
+	waitingCountdown = false
 	preTime = 0
+end
+
+function onHoldDrop(direction, penalty)
+	dropRoll = dropRollTime
 end
 
 function goodNoteHit(id, dir, noteType, sustain)
@@ -888,18 +928,35 @@ function goodNoteHit(id, dir, noteType, sustain)
 		return
 	end
 
+	if botPlay or practiceMode then return end
+
 	local rating = getPropertyFromGroup('notes', id, 'rating')
-	local key = type(rating) == 'string' and rating:lower() or nil
+	if type(rating) ~= 'string' then return end
 
-	if not showPopups() or botPlay then return end
+	local psychValue = ratingScores[rating:lower()]
+	if psychValue == nil then return end
 
-	local value = key and ratingScores[key] or nil
+	local value = psychValue
 
-	if value then
-		popup(dir, value)
-	else
-		pending[#pending + 1] = dir
+	if pbot1 then
+		local strumTime = getPropertyFromGroup('notes', id, 'strumTime')
+
+		if strumTime ~= nil then
+			value = scoreNotePBOT1(strumTime - getSongPosition() + pref('ratingOffset', 0))
+		end
 	end
+
+	local bonus = 0
+	if genieScoreMult > 100 then
+		bonus = math.floor(value * (genieScoreMult - 100) / 100)
+	end
+
+	local adjust = value - psychValue + bonus
+	if adjust ~= 0 then addScore(adjust) end
+
+	if showPopups() then popup(dir, value + bonus) end
+
+	log('note: ' .. rating .. ' psych = ' .. psychValue .. ', score = ' .. (value + bonus))
 end
 
 function onUpdatePost(elapsed)
@@ -908,51 +965,27 @@ function onUpdatePost(elapsed)
 		return
 	end
 
-	if holdScore and holdTimer > 0 and not botPlay then
+	if holdScore and not coversActive() and holdTimer > 0 and not botPlay then
 		holdAccum = holdAccum + holdPerSecond * (genieHoldMult / 100) * elapsed
 		local add = math.floor(holdAccum)
 
 		if add > 0 then
 			holdAccum = holdAccum - add
-			holdTotal = holdTotal + add
 			addScore(add)
 		end
 	end
 
 	holdTimer = math.max(0, holdTimer - elapsed)
 	if holdTimer == 0 then holdAccum = 0 end
-
-	local base = getProperty('songScore') - holdTotal
-	local delta = base - lastBase
-	lastBase = base
-
-	if genieScoreMult > 100 and delta > 0 then
-		local extra = math.floor(delta * (genieScoreMult - 100) / 100)
-		if extra > 0 then
-			addScore(extra)
-			holdTotal = holdTotal + extra
-		end
-	end
-
-	if #pending > 0 then
-		if showPopups() and delta > 0 then
-			local each = math.min(math.floor(delta / #pending), 350)
-
-			if each > 0 then
-				for _, dir in ipairs(pending) do popup(dir, each) end
-			end
-		end
-
-		pending = {}
-	end
 end
 
 function onUpdate(elapsed)
 	updateGameOver(elapsed)
 
+	setVar('vsliceHoldMult', genieHoldMult / 100)
+
 	setProperty('time2.alpha', getProperty('misses2.alpha'))
 
-	-- The timer runs on its own until the song starts (also when the countdown is blocked)
 	if not songStarted and not dead then
 		preTime = preTime + elapsed
 	end
@@ -975,7 +1008,6 @@ function onUpdate(elapsed)
 		if palOff then clearPalette() else applyPalette() end
 	end
 
-	-- Hidden by the genie flag or while waiting for a blocked countdown
 	local hide = genieHideHud or waitingCountdown
 	setProperty('score.visible', showScore and not hide and not genieHideScore)
 	setProperty('time.visible', not hide)
@@ -1023,7 +1055,6 @@ end
 function onGameOver()
 	if dead then return Function_Stop end
 
-	-- The ring shield never saves the player from a void death
 	if ringShield and not genieNoShield and not voidDeath and rings > 0 then
 		if not genieKeepRings then rings = 0 end
 		hurtTimer = genieInvTime > 0 and genieInvTime or invincibleTime
@@ -1034,7 +1065,8 @@ function onGameOver()
 	end
 
 	dead = true
-	setOnScripts('tailsDead', true) -- tells the physics script to stop
+	setOnScripts('tailsDead', true)
+	setVar('vsliceDead', true)
 
 	if not (practiceKeepsLives and practiceMode) and not genieInfLives then
 		lives = lives - 1
@@ -1050,7 +1082,6 @@ function onGameOver()
 
 	if ringsLabel then setProperty('ringshud.color', whiteColor) end
 
-	-- Spawn the death sprite on the real player sprite
 	local target = playerTag()
 	local x = getProperty(target .. '.x')
 	local y = getProperty(target .. '.y')

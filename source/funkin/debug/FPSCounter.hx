@@ -1,5 +1,7 @@
 package debug;
 
+import debug.OverlayTheme.OverlayFont;
+import debug.OverlayTheme.OverlayPalette;
 import debug.Profiler.ProfilerSection;
 import debug.tools.BuildInfo;
 import debug.tools.ObjectCensus;

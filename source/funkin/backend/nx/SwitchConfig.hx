@@ -21,6 +21,14 @@ typedef SwitchConfigData =
 	var disableShaders:Bool;
 	var disableGpuCache:Bool;
 	var lowQuality:Bool;
+	var swapFaceButtons:Bool;
+	var stickAsDpad:Bool;
+	var stickDeadzone:Float;
+	var menuRepeat:Bool;
+	var menuRepeatDelay:Float;
+	var menuRepeatRate:Float;
+	var mirrorMobileCodes:Bool;
+	var pauseOnDisconnect:Bool;
 }
 
 class SwitchConfig
@@ -34,7 +42,7 @@ class SwitchConfig
 	public static function defaults():SwitchConfigData
 	{
 		return {
-			configVersion: 2,
+			configVersion: 3,
 			emulatorMode: 'auto',
 			emulatorSafe: true,
 			autoSafeMode: true,
@@ -48,7 +56,15 @@ class SwitchConfig
 			forceNoAntialiasing: false,
 			disableShaders: false,
 			disableGpuCache: false,
-			lowQuality: false
+			lowQuality: false,
+			swapFaceButtons: false,
+			stickAsDpad: true,
+			stickDeadzone: 0.3,
+			menuRepeat: true,
+			menuRepeatDelay: 0.4,
+			menuRepeatRate: 0.09,
+			mirrorMobileCodes: true,
+			pauseOnDisconnect: true
 		};
 	}
 
@@ -67,8 +83,15 @@ class SwitchConfig
 				return false;
 			}
 
-			merge(Json.parse(FS.getContent(path)));
+			var parsed:Dynamic = Json.parse(FS.getContent(path));
+			var stored:Int = readInt(parsed, 'configVersion', 1);
+
+			merge(parsed);
 			loadedFromFile = true;
+
+			if (stored < data.configVersion)
+				save(path);
+
 			return true;
 		}
 		catch (e:Dynamic)
@@ -132,6 +155,20 @@ class SwitchConfig
 		data.disableShaders = readBool(src, 'disableShaders', data.disableShaders);
 		data.disableGpuCache = readBool(src, 'disableGpuCache', data.disableGpuCache);
 		data.lowQuality = readBool(src, 'lowQuality', data.lowQuality);
+
+		data.swapFaceButtons = readBool(src, 'swapFaceButtons', data.swapFaceButtons);
+		data.stickAsDpad = readBool(src, 'stickAsDpad', data.stickAsDpad);
+		data.stickDeadzone = bound(readFloat(src, 'stickDeadzone', data.stickDeadzone), 0.05, 0.9);
+		data.menuRepeat = readBool(src, 'menuRepeat', data.menuRepeat);
+		data.menuRepeatDelay = bound(readFloat(src, 'menuRepeatDelay', data.menuRepeatDelay), 0.1, 1.5);
+		data.menuRepeatRate = bound(readFloat(src, 'menuRepeatRate', data.menuRepeatRate), 0.03, 0.5);
+		data.mirrorMobileCodes = readBool(src, 'mirrorMobileCodes', data.mirrorMobileCodes);
+		data.pauseOnDisconnect = readBool(src, 'pauseOnDisconnect', data.pauseOnDisconnect);
+	}
+
+	static function bound(value:Float, low:Float, high:Float):Float
+	{
+		return Math.max(low, Math.min(high, value));
 	}
 
 	static function readBool(src:Dynamic, key:String, fallback:Bool):Bool
@@ -144,6 +181,12 @@ class SwitchConfig
 	{
 		var value:Dynamic = Reflect.field(src, key);
 		return Std.isOfType(value, Float) ? Std.int(value) : fallback;
+	}
+
+	static function readFloat(src:Dynamic, key:String, fallback:Float):Float
+	{
+		var value:Dynamic = Reflect.field(src, key);
+		return Std.isOfType(value, Float) ? cast value : fallback;
 	}
 
 	static function readString(src:Dynamic, key:String, fallback:String):String

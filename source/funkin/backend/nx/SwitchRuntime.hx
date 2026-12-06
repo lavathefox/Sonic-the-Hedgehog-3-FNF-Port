@@ -20,11 +20,12 @@ extern "C" {
 #end
 class SwitchRuntime
 {
-	public static inline var VERSION:String = '1.1.0';
+	public static inline var VERSION:String = '1.2.0';
 
 	static inline var MAX_SLOW_FRAME_LOGS:Int = 100;
 	static inline var WARMUP_FRAMES:Int = 30;
 	static inline var STABLE_FRAMES:Int = 600;
+	static inline var MODE_POLL_FRAMES:Int = 30;
 	static inline var BOOT_FLAG:String = 'crash/boot.flag';
 
 	public static var initialized(default, null):Bool = false;
@@ -33,6 +34,7 @@ class SwitchRuntime
 	public static var safeMode(default, null):Bool = false;
 	public static var bootFailures(default, null):Int = 0;
 	public static var dataDir(default, null):String = '';
+	public static var docked(default, null):Bool = false;
 
 	static var attached:Bool = false;
 	static var lastFrame:Float = 0;
@@ -197,6 +199,15 @@ class SwitchRuntime
 		catch (e:Dynamic) {}
 	}
 
+	static function pollOperationMode():Void
+	{
+		var now:Bool = isDocked();
+		if (now == docked)
+			return;
+		docked = now;
+		SwitchLog.info('operation mode changed: ' + (now ? 'docked' : 'handheld'));
+	}
+
 	static function onFrame(_:Event):Void
 	{
 		var now:Float = Timer.stamp();
@@ -221,6 +232,9 @@ class SwitchRuntime
 			return;
 		}
 
+		if (frameCount % MODE_POLL_FRAMES == 0)
+			pollOperationMode();
+
 		var limit:Int = SwitchConfig.data.slowFrameMs;
 		if (limit > 0 && frameCount > WARMUP_FRAMES && delta * 1000 > limit && slowFrameLogs < MAX_SLOW_FRAME_LOGS)
 		{
@@ -240,7 +254,9 @@ class SwitchRuntime
 		if (Application.current != null)
 			Application.current.onExit.add(onExit);
 		applyTuning();
-		SwitchLog.breadcrumb('flixel attached, state ' + currentStateName());
+		docked = isDocked();
+		SwitchInput.attach();
+		SwitchLog.breadcrumb('flixel attached, state ' + currentStateName() + ', ' + (docked ? 'docked' : 'handheld'));
 	}
 
 	static function onExit(_:Int):Void

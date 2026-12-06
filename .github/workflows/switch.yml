@@ -23,7 +23,6 @@ concurrency:
 
 env:
   HAXE_VERSION: 4.3.4
-  # Branch do lime-nx baseada no Lime de 2 jul 2026 (a mesma que o Switch Funkin' usa).
   LIME_NX_REF: lime-9778682
   APP_NAME: Sonic3-FNF-Port
   BUILD_TYPE: ${{ inputs.build_type || 'release' }}
@@ -45,10 +44,14 @@ jobs:
       - name: Install Linux packages
         run: |
           apt-get update
-          apt-get install -y wget git neko libgc-dev \
+          apt-get install -y wget git zip neko libgc-dev \
             libgl1-mesa-dev libglu1-mesa-dev g++-multilib gcc-multilib libasound2-dev \
             libx11-dev libxext-dev libxi-dev libxrandr-dev libxinerama-dev libpulse-dev \
             libmbedtls-dev libpng-dev libturbojpeg-dev libuv1-dev libvorbis-dev libvulkan-dev
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Check package paths
+        run: bash setup/switch_check.sh
 
       - name: Install Haxe
         run: |
@@ -64,8 +67,6 @@ jobs:
       - name: Install devkitPro libraries
         run: |
           dkp-pacman -Sy --noconfirm || echo "::warning::Could not sync devkitPro repos, using the existing cache"
-          # Lista minima. Para video (HxSwitchVideo) adicione: switch-dav1d switch-ffmpeg switch-libarchive
-          # switch-libass switch-libexpat switch-libfribidi switch-libmpv switch-libplacebo switch-libzstd switch-lz4
           dkp-pacman -S --needed --noconfirm \
             switch-bzip2 switch-cmake switch-curl switch-flac \
             switch-freetype switch-glad switch-glm switch-harfbuzz \
@@ -119,10 +120,14 @@ jobs:
             find export -maxdepth 4 | head -50 || true
             exit 1
           fi
+          for nro in "$bin"/*.nro; do
+            bash setup/switch_verify.sh "$nro"
+          done
           mkdir -p dist
           cp "$bin"/*.nro dist/
-          cd dist && sha256sum *.nro > SHA256SUMS.txt
-          echo "size=$(du -h *.nro | cut -f1 | head -n 1)" >> "$GITHUB_OUTPUT"
+          bash setup/switch_package.sh "$bin" "$APP_NAME" dist
+          (cd dist && sha256sum *.nro *.zip > SHA256SUMS.txt)
+          echo "size=$(du -h dist/*.nro | cut -f1 | sed -n '1p')" >> "$GITHUB_OUTPUT"
 
       - name: Summary
         if: always()
@@ -136,7 +141,8 @@ jobs:
             echo "| lime-nx | $LIME_NX_REF |"
             echo "| Size | ${{ steps.package.outputs.size || 'n/a' }} |"
             echo ""
-            echo "Copie o .nro para \`sd:/switch/\` e abra pelo Homebrew Menu."
+            echo "Hardware: copie o .nro para \`sd:/switch/\` e abra pelo Homebrew Menu."
+            echo "Emulador: extraia o zip com sufixo -emulador na pasta sdmc do emulador e abra o .nro."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build
@@ -146,3 +152,28 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 90 || 14 }}
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-switch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-switch
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

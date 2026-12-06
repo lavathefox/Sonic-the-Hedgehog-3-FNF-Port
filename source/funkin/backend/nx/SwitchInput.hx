@@ -1,0 +1,278 @@
+package backend.nx;
+
+#if SWITCH_BUILD
+import backend.ClientPrefs;
+import backend.Controls;
+import backend.MobileControls;
+
+import flixel.FlxG;
+import flixel.input.gamepad.FlxGamepad;
+import flixel.input.gamepad.FlxGamepadInputID;
+
+import haxe.Timer;
+
+import states.DataSelectState;
+import states.PlayState;
+#end
+
+class SwitchInput
+{
+	#if SWITCH_BUILD
+	public static var attached(default, null):Bool = false;
+	public static var defaultsInstalled(default, null):Bool = false;
+	public static var mirrorStates:Array<Class<Dynamic>> = [DataSelectState];
+
+	static final REPEAT_ACTIONS:Array<String> = ['ui_up', 'ui_down', 'ui_left', 'ui_right'];
+
+	static final STICK_KEYS:Map<String, FlxGamepadInputID> = [
+		'ui_up' => FlxGamepadInputID.LEFT_STICK_DIGITAL_UP,
+		'ui_down' => FlxGamepadInputID.LEFT_STICK_DIGITAL_DOWN,
+		'ui_left' => FlxGamepadInputID.LEFT_STICK_DIGITAL_LEFT,
+		'ui_right' => FlxGamepadInputID.LEFT_STICK_DIGITAL_RIGHT
+	];
+
+	static final STOCK_NOTE_BINDS:Map<String, Array<FlxGamepadInputID>> = [
+		'note_up' => [FlxGamepadInputID.DPAD_UP, FlxGamepadInputID.Y],
+		'note_left' => [FlxGamepadInputID.DPAD_LEFT, FlxGamepadInputID.X],
+		'note_down' => [FlxGamepadInputID.DPAD_DOWN, FlxGamepadInputID.A],
+		'note_right' => [FlxGamepadInputID.DPAD_RIGHT, FlxGamepadInputID.B]
+	];
+
+	static final SWITCH_NOTE_BINDS:Map<String, Array<FlxGamepadInputID>> = [
+		'note_up' => [FlxGamepadInputID.DPAD_UP, FlxGamepadInputID.X],
+		'note_left' => [FlxGamepadInputID.DPAD_LEFT, FlxGamepadInputID.Y],
+		'note_down' => [FlxGamepadInputID.DPAD_DOWN, FlxGamepadInputID.B],
+		'note_right' => [FlxGamepadInputID.DPAD_RIGHT, FlxGamepadInputID.A]
+	];
+
+	static var heldSince:Map<String, Float> = new Map();
+	static var nextPulse:Map<String, Float> = new Map();
+	static var pulses:Map<String, Bool> = new Map();
+	static var padLossPending:Bool = false;
+
+	public static function attach():Void
+	{
+		if (attached || FlxG.signals == null || FlxG.gamepads == null)
+			return;
+
+		attached = true;
+		installDefaults();
+		tunePads();
+		FlxG.signals.preUpdate.add(update);
+		FlxG.gamepads.deviceConnected.add(onConnected);
+		FlxG.gamepads.deviceDisconnected.add(onDisconnected);
+		SwitchLog.breadcrumb('input attached, pads ' + FlxG.gamepads.numActiveGamepads);
+	}
+
+	public static function translate(id:FlxGamepadInputID):FlxGamepadInputID
+	{
+		if (!SwitchConfig.data.swapFaceButtons)
+			return id;
+
+		if (id == FlxGamepadInputID.A)
+			return FlxGamepadInputID.B;
+		if (id == FlxGamepadInputID.B)
+			return FlxGamepadInputID.A;
+		if (id == FlxGamepadInputID.X)
+			return FlxGamepadInputID.Y;
+		if (id == FlxGamepadInputID.Y)
+			return FlxGamepadInputID.X;
+		return id;
+	}
+
+	public static function check(key:FlxGamepadInputID, state:Int):Bool
+	{
+		var id:FlxGamepadInputID = translate(key);
+		if (test(id, state))
+			return true;
+		if (id == FlxGamepadInputID.LEFT_TRIGGER)
+			return test(FlxGamepadInputID.LEFT_TRIGGER_BUTTON, state);
+		if (id == FlxGamepadInputID.RIGHT_TRIGGER)
+			return test(FlxGamepadInputID.RIGHT_TRIGGER_BUTTON, state);
+		return false;
+	}
+
+	public static function gamepadKeys(action:String, binds:Array<FlxGamepadInputID>):Array<FlxGamepadInputID>
+	{
+		if (!SwitchConfig.data.stickAsDpad)
+			return binds;
+
+		var stick:Null<FlxGamepadInputID> = STICK_KEYS.get(action);
+		if (stick == null || binds.indexOf(stick) >= 0)
+			return binds;
+
+		var list:Array<FlxGamepadInputID> = binds.copy();
+		list.push(stick);
+		return list;
+	}
+
+	public static function pulse(action:String):Bool
+		return SwitchConfig.data.menuRepeat && pulses.get(action) == true;
+
+	public static function connectedPads():Int
+		return FlxG.gamepads == null ? 0 : FlxG.gamepads.numActiveGamepads;
+
+	static inline function test(id:FlxGamepadInputID, state:Int):Bool
+	{
+		return switch (state)
+		{
+			case 0: FlxG.gamepads.anyPressed(id);
+			case 1: FlxG.gamepads.anyJustPressed(id);
+			default: FlxG.gamepads.anyJustReleased(id);
+		};
+	}
+
+	static function sameKeys(a:Array<FlxGamepadInputID>, b:Array<FlxGamepadInputID>):Bool
+	{
+		if (a.length != b.length)
+			return false;
+		for (i in 0...a.length)
+			if (a[i] != b[i])
+				return false;
+		return true;
+	}
+
+	static function installDefaults():Void
+	{
+		if (defaultsInstalled)
+			return;
+		defaultsInstalled = true;
+
+		var binds:Map<String, Array<FlxGamepadInputID>> = ClientPrefs.gamepadBinds;
+		for (action => preset in SWITCH_NOTE_BINDS)
+		{
+			var current:Array<FlxGamepadInputID> = binds.get(action);
+			var stock:Array<FlxGamepadInputID> = STOCK_NOTE_BINDS.get(action);
+			if (current == null || (stock != null && sameKeys(current, stock)))
+				binds.set(action, preset.copy());
+			if (ClientPrefs.defaultButtons != null)
+				ClientPrefs.defaultButtons.set(action, preset.copy());
+		}
+	}
+
+	static function tunePads():Void
+	{
+		tune(FlxG.gamepads.firstActive);
+		tune(FlxG.gamepads.lastActive);
+	}
+
+	static function tune(pad:FlxGamepad):Void
+	{
+		if (pad == null)
+			return;
+		try
+		{
+			Reflect.setField(pad, 'deadZone', SwitchConfig.data.stickDeadzone);
+		}
+		catch (e:Dynamic) {}
+	}
+
+	static function onConnected(pad:FlxGamepad):Void
+	{
+		tune(pad);
+		SwitchLog.info('controller connected, active pads ' + FlxG.gamepads.numActiveGamepads);
+	}
+
+	static function onDisconnected(pad:FlxGamepad):Void
+	{
+		padLossPending = true;
+		SwitchLog.info('controller disconnected');
+	}
+
+	static function update():Void
+	{
+		var controls:Controls = Controls.instance;
+		if (controls == null)
+			return;
+
+		updatePulses(controls, Timer.stamp());
+		mirrorMobile(controls);
+
+		if (padLossPending)
+			resolvePadLoss();
+	}
+
+	static function updatePulses(controls:Controls, now:Float):Void
+	{
+		var cfg = SwitchConfig.data;
+
+		for (action in REPEAT_ACTIONS)
+		{
+			pulses.set(action, false);
+
+			if (!cfg.menuRepeat || !controls.pressed(action))
+			{
+				heldSince.remove(action);
+				continue;
+			}
+
+			if (!heldSince.exists(action))
+			{
+				heldSince.set(action, now);
+				nextPulse.set(action, now + cfg.menuRepeatDelay);
+				continue;
+			}
+
+			if (now >= nextPulse.get(action))
+			{
+				nextPulse.set(action, now + cfg.menuRepeatRate);
+				pulses.set(action, true);
+			}
+		}
+	}
+
+	static function mirrors(state:Dynamic):Bool
+	{
+		if (state == null)
+			return false;
+		for (type in mirrorStates)
+			if (Std.isOfType(state, type))
+				return true;
+		return false;
+	}
+
+	static function mirrorMobile(controls:Controls):Void
+	{
+		var on:Bool = SwitchConfig.data.mirrorMobileCodes && mirrors(FlxG.state);
+
+		MobileControls.upPressed = on && controls.pressed('ui_up');
+		MobileControls.downPressed = on && controls.pressed('ui_down');
+		MobileControls.leftPressed = on && controls.pressed('ui_left');
+		MobileControls.rightPressed = on && controls.pressed('ui_right');
+		MobileControls.aPressed = on && controls.pressed('accept');
+		MobileControls.bPressed = on && controls.pressed('back');
+
+		MobileControls.upJustPressed = on && controls.justPressedRaw('ui_up');
+		MobileControls.downJustPressed = on && controls.justPressedRaw('ui_down');
+		MobileControls.leftJustPressed = on && controls.justPressedRaw('ui_left');
+		MobileControls.rightJustPressed = on && controls.justPressedRaw('ui_right');
+		MobileControls.aJustPressed = on && controls.justPressedRaw('accept');
+		MobileControls.bJustPressed = on && controls.justPressedRaw('back');
+	}
+
+	static function resolvePadLoss():Void
+	{
+		padLossPending = false;
+
+		if (!SwitchConfig.data.pauseOnDisconnect || FlxG.gamepads.numActiveGamepads > 0)
+			return;
+
+		SwitchLog.warn('all controllers disconnected');
+		pauseGameplay();
+	}
+
+	static function pauseGameplay():Void
+	{
+		if (!Std.isOfType(FlxG.state, PlayState))
+			return;
+
+		var play:Dynamic = PlayState.instance;
+		if (play == null || Reflect.field(play, 'paused') == true)
+			return;
+
+		var open:Dynamic = Reflect.field(play, 'openPauseMenu');
+		if (open != null)
+			Reflect.callMethod(play, open, []);
+	}
+	#end
+}

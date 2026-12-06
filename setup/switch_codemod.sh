@@ -1,7 +1,7 @@
 set -euo pipefail
 
 if [ ! -d source ]; then
-	echo "Rode na raiz do repositorio (pasta 'source' nao encontrada)." >&2
+	echo "Run from the repository root (folder 'source' not found)." >&2
 	exit 1
 fi
 
@@ -10,7 +10,7 @@ SKIP='source/backend/FS.hx|source/backend/PlatformUtil.hx|source_html5/'
 files=$(grep -rlE 'FileSystem\.|File\.(getContent|getBytes|saveContent|saveBytes)|BitmapData\.fromFile|Sound\.fromFile' source --include='*.hx' | grep -Ev "$SKIP" || true)
 
 if [ -z "$files" ]; then
-	echo "Nada para alterar."
+	echo "Nothing to change."
 	exit 0
 fi
 
@@ -34,20 +34,20 @@ for f in $files; do
 	after=$(md5sum "$f" | cut -d' ' -f1)
 	if [ "$before" != "$after" ]; then
 		count=$((count + 1))
-		echo "alterado: $f"
+		echo "changed: $f"
 	fi
 done
 
 if [ -f source/import.hx ] && ! grep -q 'import backend.FS;' source/import.hx; then
 	printf '\nimport backend.FS;\n' >> source/import.hx
-	echo "adicionado 'import backend.FS;' em source/import.hx"
+	echo "added 'import backend.FS;' to source/import.hx"
 elif [ ! -f source/import.hx ]; then
-	echo "AVISO: source/import.hx nao existe; adicione 'import backend.FS;' nos arquivos alterados." >&2
+	echo "WARNING: source/import.hx does not exist; add 'import backend.FS;' to the changed files." >&2
 fi
 
 echo
-echo "$count arquivo(s) alterado(s)."
+echo "$count file(s) changed."
 echo
-echo "Ainda precisam de revisao manual (nao tocados pelo script):"
+echo "Still need manual review (not touched by the script):"
 grep -rnE 'File\.(write|append|read)\(|FileSystem\.(rename|deleteFile|deleteDirectory|stat|fullPath|absolutePath)\(' source --include='*.hx' \
-	| grep -Ev "$SKIP" || echo "  (nenhum)"
+	| grep -Ev "$SKIP" || echo "  (none)"

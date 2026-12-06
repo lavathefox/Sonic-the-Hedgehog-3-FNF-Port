@@ -17,6 +17,9 @@ import lime.graphics.opengl.GL;
 #if (windows && cpp)
 import external.windows.WinAPI;
 #end
+#if SWITCH_BUILD
+import backend.nx.SwitchRuntime;
+#end
 
 class Optimizer
 {
@@ -27,9 +30,13 @@ class Optimizer
 
 	public static final MODES:Array<String> = ['AUTO', 'OFF', 'BALANCED', 'PERFORMANCE', 'EXTREME'];
 
-	public static final FPS_LIMITS:Array<String> = ['DEFAULT', '30', '60', '90', '120', '144', '240', 'SCREEN'];
+	public static final MEMORY_PROFILES:Array<String> = ['AUTO', 'STANDARD', 'LEAN', 'TIGHT', 'MINIMAL'];
+
+	public static final FPS_LIMITS:Array<String> = #if SWITCH_BUILD ['DEFAULT', '30', '45', '60'] #else ['DEFAULT', '30', '60', '90', '120', '144', '240', 'SCREEN'] #end;
 
 	public static var mode(default, null):String = 'AUTO';
+	public static var memoryProfile(default, null):String = 'AUTO';
+	public static var memoryLevel(default, null):Int = 0;
 	public static var fpsLimit(default, null):String = 'DEFAULT';
 	public static var powerCap(default, null):Int = 0;
 	public static final stats:FrameStats = new FrameStats(240);
@@ -203,6 +210,35 @@ class Optimizer
 		setMode(MODES[wrapIndex(MODES.indexOf(mode) + step, MODES.length)]);
 	}
 
+	public static function setMemoryProfile(value:String):Void
+	{
+		if (value == null) return;
+
+		value = value.toUpperCase();
+
+		if (MEMORY_PROFILES.indexOf(value) == -1) return;
+
+		memoryProfile = value;
+		saveStore();
+		requestApply();
+		writeReport();
+	}
+
+	public static function cycleMemoryProfile(step:Int = 1):Void
+	{
+		setMemoryProfile(MEMORY_PROFILES[wrapIndex(MEMORY_PROFILES.indexOf(memoryProfile) + step, MEMORY_PROFILES.length)]);
+	}
+
+	public static function memoryProfileName():String
+	{
+		return memoryProfile == 'AUTO' ? 'AUTO>' + ['STANDARD', 'LEAN', 'TIGHT', 'MINIMAL'][memoryLevel] : memoryProfile;
+	}
+
+	public static function memoryBudget():Float
+	{
+		return memoryCeiling();
+	}
+
 	public static function setFpsLimit(value:String):Void
 	{
 		if (value == null || FPS_LIMITS.indexOf(value) == -1) return;
@@ -304,8 +340,8 @@ class Optimizer
 	public static function describe():String
 	{
 		return 'Optimizer[mode=' + mode + ', level=' + levelName(level) + (pending ? ' (change pending)' : '') + ', fps limit=' + fpsLimit
-			+ (powerCap > 0 ? ', power cap=' + powerCap : '') + ', gc=' + (gcFrozen ? 'frozen' : 'auto') + ', weakness=' + weakness
-			+ ', ' + DeviceMonitor.architecture() + ' ' + bits + '-bit]';
+			+ (powerCap > 0 ? ', power cap=' + powerCap : '') + ', gc=' + (gcFrozen ? 'frozen' : 'auto') + ', memory=' + memoryProfileName()
+			+ ', weakness=' + weakness + ', ' + DeviceMonitor.architecture() + ' ' + bits + '-bit]';
 	}
 
 	public static function report():String
@@ -318,6 +354,7 @@ class Optimizer
 			'mode: ' + mode,
 			'level: ' + levelName(level),
 			'learned level: ' + levelName(learned),
+			'memory profile: ' + memoryProfileName(),
 			'fps limit: ' + fpsLimit,
 			'target fps: ' + FlxG.drawFramerate,
 			'average fps: ' + Math.round(stats.avgFps),
@@ -370,6 +407,11 @@ class Optimizer
 			if (savedLimit != null && FPS_LIMITS.indexOf(Std.string(savedLimit)) != -1)
 				fpsLimit = Std.string(savedLimit);
 
+			var savedProfile:Dynamic = store.data.memoryProfile;
+
+			if (savedProfile != null && MEMORY_PROFILES.indexOf(Std.string(savedProfile)) != -1)
+				memoryProfile = Std.string(savedProfile);
+
 			var savedLevel:Dynamic = store.data.learned;
 
 			if (savedLevel != null)
@@ -394,6 +436,7 @@ class Optimizer
 		{
 			store.data.mode = mode;
 			store.data.fpsLimit = fpsLimit;
+			store.data.memoryProfile = memoryProfile;
 			store.data.learned = learned;
 			store.flush();
 		}
@@ -442,6 +485,10 @@ class Optimizer
 
 	static function detectRamMb():Int
 	{
+		#if SWITCH_BUILD
+		return 4096;
+		#end
+
 		if (DeviceMonitor.ramTotalBytes > 0)
 			return Std.int(DeviceMonitor.ramTotalBytes / MEGABYTE);
 
@@ -729,6 +776,46 @@ class Optimizer
 		return autoLevel();
 	}
 
+	static function resolveMemoryLevel():Int
+	{
+		switch (memoryProfile)
+		{
+			case 'STANDARD': return 0;
+			case 'LEAN': return 1;
+			case 'TIGHT': return 2;
+			case 'MINIMAL': return 3;
+			default:
+		}
+
+		var heap:Float = SwitchHeap.getHeapBytes() / MEGABYTE;
+
+		if (heap > 0)
+		{
+			if (heap <= 256) return 3;
+			if (heap <= 512) return 2;
+			return 1;
+		}
+
+		if (ramMb > 0 && ramMb <= 4096)
+			return 2;
+
+		return 1;
+	}
+
+	static inline function memoryScale():Float
+	{
+		return [1.0, 0.85, 0.7, 0.55][memoryLevel];
+	}
+
+	static function memoryProfileBlocked():Bool
+	{
+		#if SWITCH_BUILD
+		return SwitchRuntime.isSafe();
+		#else
+		return false;
+		#end
+	}
+
 	static function apply():Void
 	{
 		if (!initialized) return;
@@ -758,6 +845,7 @@ class Optimizer
 	static function applyLevel():Void
 	{
 		level = resolveLevel();
+		memoryLevel = resolveMemoryLevel();
 
 		if (!suspended && level >= BALANCED)
 		{
@@ -779,6 +867,19 @@ class Optimizer
 				}
 				else
 					forceMaxFloat('splashAlpha', 0.35);
+			}
+		}
+
+		if (!suspended && memoryLevel >= 1 && !memoryProfileBlocked())
+		{
+			#if !html5
+			forceValue('cacheOnGPU', true);
+			#end
+
+			if (memoryLevel >= 3)
+			{
+				forceValue('lowQuality', true);
+				forceValue('shaders', false);
 			}
 		}
 
@@ -874,6 +975,12 @@ class Optimizer
 
 		if (level >= BALANCED)
 			collect(true);
+
+		if (memoryLevel >= 1 && !inSong())
+		{
+			Paths.clearUnusedMemory();
+			collect(true);
+		}
 
 		refreshGc();
 	}
@@ -1029,11 +1136,14 @@ class Optimizer
 	static function memoryCeiling():Float
 	{
 		var megabytes:Float;
+		var heapMb:Float = SwitchHeap.getHeapBytes() / MEGABYTE;
 
-		if (bits == 32)
-			megabytes = PlatformUtil.isMobile ? 340 : 620;
+		if (heapMb > 0)
+			megabytes = heapMb * 0.55;
+		else if (bits == 32)
+			megabytes = PlatformUtil.isMobile ? 340 : 480;
 		else
-			megabytes = PlatformUtil.isMobile ? 520 : 1400;
+			megabytes = PlatformUtil.isMobile ? 520 : 640;
 
 		if (ramMb > 0)
 			megabytes = Math.min(megabytes, ramMb * 0.28);
@@ -1043,12 +1153,15 @@ class Optimizer
 		else if (level >= PERFORMANCE)
 			megabytes *= 0.8;
 
-		return megabytes * MEGABYTE;
+		return megabytes * memoryScale() * MEGABYTE;
 	}
 
 	static function gcBudget():Float
 	{
 		var megabytes:Float = PlatformUtil.isMobile ? 80 : 160;
+
+		if (SwitchHeap.getHeapBytes() > 0)
+			megabytes = 48;
 
 		if (bits == 32)
 			megabytes *= 0.5;
@@ -1106,6 +1219,9 @@ class Optimizer
 		Gc.enable(true);
 		Gc.run(major);
 
+		if (major && memoryLevel >= 1)
+			Gc.compact();
+
 		if (gcFrozen)
 			Gc.enable(false);
 		#else
@@ -1125,7 +1241,7 @@ class Optimizer
 
 	static function canFreezeGc():Bool
 	{
-		return bits == 64 && !DeviceMonitor.lowMemory && (ramMb < 0 || ramMb > 2560);
+		return bits == 64 && !DeviceMonitor.lowMemory && (ramMb < 0 || ramMb > 2560) && SwitchHeap.getHeapBytes() <= 0;
 	}
 
 	static function freezeGc():Void

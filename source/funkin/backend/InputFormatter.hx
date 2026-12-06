@@ -5,6 +5,10 @@ import flixel.input.gamepad.FlxGamepad;
 import flixel.input.gamepad.FlxGamepadInputID;
 import flixel.input.gamepad.FlxGamepadManager;
 
+#if SWITCH_BUILD
+import backend.nx.SwitchPrompts;
+#end
+
 class InputFormatter {
 	public static function getKeyName(key:FlxKey):String {
 		switch (key) {
@@ -74,14 +78,10 @@ class InputFormatter {
 				return ",";
 			case PERIOD:
 				return ".";
-			//case SLASH:
-			//	return "/";
 			case GRAVEACCENT:
 				return "`";
 			case LBRACKET:
 				return "[";
-			//case BACKSLASH:
-			//	return "\\";
 			case RBRACKET:
 				return "]";
 			case QUOTE:
@@ -100,14 +100,18 @@ class InputFormatter {
 		}
 	}
 
-	public static function getGamepadName(key:FlxGamepadInputID)
+	public static function getGamepadName(key:FlxGamepadInputID):String
 	{
+		#if SWITCH_BUILD
+		var console:Null<String> = SwitchPrompts.padName(key);
+		if (console != null) return console;
+		#end
+
 		var gamepad:FlxGamepad = FlxG.gamepads.firstActive;
 		var model:FlxGamepadModel = gamepad != null ? gamepad.detectedModel : UNKNOWN;
 
 		switch(key)
 		{
-			// Analogs
 			case LEFT_STICK_DIGITAL_LEFT:
 				return "Left";
 			case LEFT_STICK_DIGITAL_RIGHT:
@@ -138,7 +142,6 @@ class InputFormatter {
 					default: return "C. Click";
 				}
 
-			// Directional
 			case DPAD_LEFT:
 				return "D. Left";
 			case DPAD_RIGHT:
@@ -148,7 +151,6 @@ class InputFormatter {
 			case DPAD_DOWN:
 				return "D. Down";
 
-			// Top buttons
 			case LEFT_SHOULDER:
 				switch(model) {
 					case PS4: return "L1";
@@ -174,7 +176,6 @@ class InputFormatter {
 					default: return "R. Trigger";
 				}
 
-			// Buttons
 			case A:
 				switch (model) {
 					case PS4: return "X";
@@ -189,13 +190,13 @@ class InputFormatter {
 				}
 			case X:
 				switch (model) {
-					case PS4: return "["; //This gets its image changed through code
+					case PS4: return "[";
 					case XINPUT: return "X";
 					default: return "Action Left";
 				}
 			case Y:
-				switch (model) { 
-					case PS4: return "]"; //This gets its image changed through code
+				switch (model) {
+					case PS4: return "]";
 					case XINPUT: return "Y";
 					default: return "Action Up";
 				}

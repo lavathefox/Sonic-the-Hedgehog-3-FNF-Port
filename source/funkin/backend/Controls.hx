@@ -4,6 +4,10 @@ import flixel.FlxG;
 import flixel.input.gamepad.FlxGamepadInputID;
 import flixel.input.keyboard.FlxKey;
 
+#if SWITCH_BUILD
+import backend.nx.SwitchInput;
+#end
+
 class Controls
 {
 	public static var instance:Controls;
@@ -82,6 +86,10 @@ class Controls
 	{
 		keyboardBinds = ClientPrefs.keyBinds;
 		gamepadBinds = ClientPrefs.gamepadBinds;
+		#if CONSOLE_BUILD
+		controllerMode = true;
+		lastInput = "gamepad";
+		#end
 	}
 
 	public function refreshBinds():Void
@@ -101,26 +109,37 @@ class Controls
 	{
 		if (gamepadBinds == null) return [];
 		var keys = gamepadBinds.get(action);
-		return keys == null ? [] : keys;
+		if (keys == null) keys = [];
+		#if SWITCH_BUILD
+		return SwitchInput.gamepadKeys(action, keys);
+		#else
+		return keys;
+		#end
+	}
+
+	private inline function padActive(key:FlxGamepadInputID, state:Int):Bool
+	{
+		#if SWITCH_BUILD
+		return SwitchInput.check(key, state);
+		#else
+		return switch (state)
+		{
+			case 0: FlxG.gamepads.anyPressed(key);
+			case 1: FlxG.gamepads.anyJustPressed(key);
+			default: FlxG.gamepads.anyJustReleased(key);
+		};
+		#end
 	}
 
 	private function checkGamepad(action:String, state:Int):Bool
 	{
 		if (FlxG.gamepads == null) return false;
 		for (key in gamepadKeys(action))
-		{
-			var active = switch (state)
-			{
-				case 0: FlxG.gamepads.anyPressed(key);
-				case 1: FlxG.gamepads.anyJustPressed(key);
-				default: FlxG.gamepads.anyJustReleased(key);
-			};
-			if (active) return true;
-		}
+			if (padActive(key, state)) return true;
 		return false;
 	}
 
-	private function query(action:String, state:Int):Bool
+	private function query(action:String, state:Int, repeat:Bool = true):Bool
 	{
 		var keys = keyboardKeys(action);
 		var keyboard = keys.length > 0 && switch (state)
@@ -130,6 +149,9 @@ class Controls
 			default: FlxG.keys.anyJustReleased(keys);
 		};
 		var gamepad = checkGamepad(action, state);
+		#if SWITCH_BUILD
+		if (repeat && state == 1 && !gamepad && SwitchInput.pulse(action)) gamepad = true;
+		#end
 		var touch = switch (state)
 		{
 			case 0: touchDown.get(action) == true;
@@ -160,6 +182,7 @@ class Controls
 	public function pressed(action:String):Bool return query(action, 0);
 	public function justPressed(action:String):Bool return query(action, 1);
 	public function justReleased(action:String):Bool return query(action, 2);
+	public function justPressedRaw(action:String):Bool return query(action, 1, false);
 
 	public function setTouchAction(action:String, sourceId:Int, down:Bool):Void
 	{

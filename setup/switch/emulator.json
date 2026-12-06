@@ -1,0 +1,17 @@
+{
+  "configVersion": 1,
+  "emulatorMode": "on",
+  "emulatorSafe": true,
+  "autoSafeMode": true,
+  "logToFile": true,
+  "logFlushEveryLine": true,
+  "logStateChanges": true,
+  "echoToStdout": false,
+  "slowFrameMs": 500,
+  "gcOnStateSwitch": true,
+  "targetFps": 0,
+  "forceNoAntialiasing": true,
+  "disableShaders": true,
+  "disableGpuCache": true,
+  "lowQuality": false
+}

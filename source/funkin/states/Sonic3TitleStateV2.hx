@@ -28,8 +28,22 @@ class Sonic3TitleStateV2 extends MusicBeatState
 
 	var menuSelection:Int = 1;
 
+	public static inline var LAYOUT_FILE:String = 'data/sonic3Title.json';
+
 	var PLAYER_Y:Float = 196;
 	var OPTIONS_Y:Float = 206;
+	var PLAYER_X:Float = 108;
+	var OPTIONS_X:Float = 108;
+	var ICON_X:Float = 80;
+
+	var sonicX:Float = 0;
+	var sonicY:Float = -7;
+	var logoX:Float = 0;
+	var copyrightX:Float = 0;
+	var copyrightY:Float = 7;
+
+	var forceTime:String = 'Auto';
+	var forceMoon:String = 'Auto';
 
 	static inline var DAWN_START:Int = 330;
 	static inline var DAY_START:Int = 360;
@@ -57,12 +71,12 @@ class Sonic3TitleStateV2 extends MusicBeatState
 
 	var segaIntro:FlxSprite;
 
-	static inline var LOGO_START_Y:Float = 260;
-	static inline var LOGO_APEX_Y:Float = -27;
-	static inline var LOGO_REST_Y:Float = -3;
-	static inline var LOGO_RISE_FRAMES:Int = 23;
-	static inline var LOGO_GRAVITY:Float = 0.21875;
-	static inline var LOGO_BOUNCE_DAMPING:Float = 0.45;
+	var LOGO_START_Y:Float = 260;
+	var LOGO_APEX_Y:Float = -27;
+	var LOGO_REST_Y:Float = -3;
+	var LOGO_RISE_FRAMES:Int = 23;
+	var LOGO_GRAVITY:Float = 0.21875;
+	var LOGO_BOUNCE_DAMPING:Float = 0.45;
 	static inline var LOGO_MIN_BOUNCE_SPEED:Float = 0.5;
 	static inline var LOGO_STEP:Float = 1 / 60;
 	static inline var LOGO_MAX_ELAPSED:Float = 0.1;
@@ -74,11 +88,124 @@ class Sonic3TitleStateV2 extends MusicBeatState
 	var logoRiseDecel:Float = 0;
 	var logoStepTimer:Float = 0;
 
+	public static var MOON_PHASES:Array<String> = [
+		'titleBgNightNew',
+		'titleBgNightCrescent',
+		'titleBgNightQuarter',
+		'titleBgNightWaxingGibbos',
+		'titleBgNight',
+		'titleBgNightWaningGibbos',
+		'titleBgNightLastQuarter',
+		'titleBgNightWaningCrescent'
+	];
+
+	public static function timeOfDayFor(total:Int):String
+	{
+		if (total >= DAWN_START && total < DAY_START)
+			return 'Dawn';
+		if (total >= DAY_START && total < SUNSET_START)
+			return 'Day';
+		if (total >= SUNSET_START && total < NIGHT_START)
+			return 'Sunset';
+		return 'Night';
+	}
+
+	public static function moonFor(unixSeconds:Float):String
+	{
+		var knownNewMoon:Float = 947182440;
+		var lunarCycle:Float = 29.530588853;
+
+		var moonAge:Float = ((unixSeconds - knownNewMoon) / 86400) % lunarCycle;
+		if (moonAge < 0)
+			moonAge += lunarCycle;
+
+		if (moonAge < 1.85 || moonAge >= 27.68)
+			return 'titleBgNightNew';
+		if (moonAge < 7.38)
+			return 'titleBgNightCrescent';
+		if (moonAge < 11.07)
+			return 'titleBgNightQuarter';
+		if (moonAge < 14.77)
+			return 'titleBgNightWaxingGibbos';
+		if (moonAge < 18.46)
+			return 'titleBgNight';
+		if (moonAge < 22.15)
+			return 'titleBgNightWaningGibbos';
+		if (moonAge < 25.84)
+			return 'titleBgNightLastQuarter';
+		return 'titleBgNightWaningCrescent';
+	}
+
+	function layoutNum(root:Dynamic, key:String, def:Float):Float
+	{
+		if (root == null || !Reflect.hasField(root, key))
+			return def;
+
+		var value:Float = Std.parseFloat(Std.string(Reflect.field(root, key)));
+		return Math.isNaN(value) ? def : value;
+	}
+
+	function layoutStr(root:Dynamic, key:String, def:String):String
+	{
+		if (root == null || !Reflect.hasField(root, key))
+			return def;
+
+		var value:Dynamic = Reflect.field(root, key);
+		return value == null ? def : Std.string(value);
+	}
+
+	function loadLayout():Void
+	{
+		var raw:String = null;
+
+		try
+		{
+			if (Paths.fileExists(LAYOUT_FILE, TEXT))
+				raw = Paths.getTextFromFile(LAYOUT_FILE);
+		}
+		catch (e:Dynamic) {}
+
+		if (raw == null || StringTools.trim(raw) == '')
+			return;
+
+		var root:Dynamic = null;
+
+		try
+		{
+			root = haxe.Json.parse(raw);
+		}
+		catch (e:Dynamic)
+		{
+			trace('Invalid ' + LAYOUT_FILE + ': ' + e);
+			return;
+		}
+
+		sonicX = layoutNum(root, 'sonicX', sonicX);
+		sonicY = layoutNum(root, 'sonicY', sonicY);
+		logoX = layoutNum(root, 'logoX', logoX);
+		LOGO_START_Y = layoutNum(root, 'logoStartY', LOGO_START_Y);
+		LOGO_APEX_Y = layoutNum(root, 'logoApexY', LOGO_APEX_Y);
+		LOGO_REST_Y = layoutNum(root, 'logoRestY', LOGO_REST_Y);
+		LOGO_RISE_FRAMES = Std.int(Math.max(2, layoutNum(root, 'logoRiseFrames', LOGO_RISE_FRAMES)));
+		LOGO_GRAVITY = layoutNum(root, 'logoGravity', LOGO_GRAVITY);
+		LOGO_BOUNCE_DAMPING = layoutNum(root, 'logoBounce', LOGO_BOUNCE_DAMPING);
+		copyrightX = layoutNum(root, 'copyrightX', copyrightX);
+		copyrightY = layoutNum(root, 'copyrightY', copyrightY);
+		ICON_X = layoutNum(root, 'iconX', ICON_X);
+		PLAYER_X = layoutNum(root, 'playerX', PLAYER_X);
+		PLAYER_Y = layoutNum(root, 'playerY', PLAYER_Y);
+		OPTIONS_X = layoutNum(root, 'optionsX', OPTIONS_X);
+		OPTIONS_Y = layoutNum(root, 'optionsY', OPTIONS_Y);
+		forceTime = layoutStr(root, 'timeOfDay', forceTime);
+		forceMoon = layoutStr(root, 'moonPhase', forceMoon);
+	}
+
 	override public function create():Void
 	{
 		super.create();
 
 		LANGUAGE = getCurrentLanguage();
+		loadLayout();
 
 		#if DISCORD_ALLOWED
 		DiscordClient.changePresence(
@@ -224,10 +351,10 @@ class Sonic3TitleStateV2 extends MusicBeatState
 		addMoonBackground('titleBgNightNew', 'titleBg');
 		addMoonBackground('titleBgNightCrescent', 'titleBg');
 		addMoonBackground('titleBgNightQuarter', 'titleBg');
-		addMoonBackground('titleBgNightWaxingGibbous', 'titleIdle');
+		addMoonBackground('titleBgNightWaxingGibbos', 'titleIdle');
 		addMoonBackground('titleBgNightLastQuarter', 'titleIdle');
 		addMoonBackground('titleBgNightWaningCrescent', 'titleIdle');
-		addMoonBackground('titleBgNightWaningGibbous', 'titleIdle');
+		addMoonBackground('titleBgNightWaningGibbos', 'titleIdle');
 	}
 
 	function createAnimatedSprite(path:String, prefix:String, fps:Int, loop:Bool):FlxSprite
@@ -244,24 +371,24 @@ class Sonic3TitleStateV2 extends MusicBeatState
 
 	function createSprites():Void
 	{
-		sonic = new FlxSprite(0, -7);
+		sonic = new FlxSprite(sonicX, sonicY);
 		sonic.frames = Paths.getSparrowAtlas('titlescreen3/sonicTitleScreen');
 		sonic.animation.addByPrefix('finger', 'sonicFinger', 12, true);
 		sonic.animation.addByPrefix('wink', 'sonicWink', 12, false);
 		sonic.animation.play('finger');
 		add(sonic);
 
-		title = new FlxSprite(0, LOGO_START_Y);
+		title = new FlxSprite(logoX, LOGO_START_Y);
 		title.loadGraphic(Paths.image('titlescreen3/FNFPortTitle'));
 		title.antialiasing = false;
 		add(title);
 
-		copyright = new FlxSprite(0, 7);
+		copyright = new FlxSprite(copyrightX, copyrightY);
 		copyright.loadGraphic(Paths.image('titlescreen3/copyright'));
 		copyright.antialiasing = false;
 		add(copyright);
 
-		selectedIcon = new FlxSprite(80, PLAYER_Y);
+		selectedIcon = new FlxSprite(ICON_X, PLAYER_Y);
 		selectedIcon.loadGraphic(Paths.image('titlescreen3/selectedIcon'));
 		selectedIcon.antialiasing = false;
 		add(selectedIcon);
@@ -300,14 +427,14 @@ class Sonic3TitleStateV2 extends MusicBeatState
 
 	function createPlayerSprite():Void
 	{
-		player = createMenuSprite(108, PLAYER_Y, getPlayerLanguageSprite(), '1PlayerNot', '1PlayerSelect');
+		player = createMenuSprite(PLAYER_X, PLAYER_Y, getPlayerLanguageSprite(), '1PlayerNot', '1PlayerSelect');
 		player.animation.play('select');
 		add(player);
 	}
 
 	function createOptionsSprite():Void
 	{
-		options = createMenuSprite(108, OPTIONS_Y, getOptionsLanguageSprite(), 'OptionsNot', 'OptionsSelect');
+		options = createMenuSprite(OPTIONS_X, OPTIONS_Y, getOptionsLanguageSprite(), 'OptionsNot', 'OptionsSelect');
 		options.animation.play('idle');
 		add(options);
 	}
@@ -356,49 +483,30 @@ class Sonic3TitleStateV2 extends MusicBeatState
 	function setupTimeBackground():Void
 	{
 		var now:Date = Date.now();
-		var total:Int = now.getHours() * 60 + now.getMinutes();
+		var period:String = forceTime;
 
-		if (total >= DAWN_START && total < DAY_START)
-			titleBgDawn.visible = true;
-		else if (total >= DAY_START && total < SUNSET_START)
-			titleBgDay.visible = true;
-		else if (total >= SUNSET_START && total < NIGHT_START)
-			titleBgSunset.visible = true;
-		else
-			setMoonBackground(getMoonBackground());
+		if (period != 'Dawn' && period != 'Day' && period != 'Sunset' && period != 'Night')
+			period = timeOfDayFor(now.getHours() * 60 + now.getMinutes());
+
+		switch (period)
+		{
+			case 'Dawn':
+				titleBgDawn.visible = true;
+			case 'Day':
+				titleBgDay.visible = true;
+			case 'Sunset':
+				titleBgSunset.visible = true;
+			default:
+				setMoonBackground(getMoonBackground());
+		}
 	}
 
 	function getMoonBackground():String
 	{
-		var now:Float = Date.now().getTime() / 1000;
+		if (forceMoon != 'Auto' && moonBackgrounds.exists(forceMoon))
+			return forceMoon;
 
-		var knownNewMoon:Float = 947182440;
-		var lunarCycle:Float = 29.530588853;
-
-		var moonAge:Float = ((now - knownNewMoon) / 86400) % lunarCycle;
-
-		if (moonAge < 1.85 || moonAge >= 27.68)
-			return 'titleBgNightNew';
-
-		if (moonAge < 7.38)
-			return 'titleBgNightCrescent';
-
-		if (moonAge < 11.07)
-			return 'titleBgNightQuarter';
-
-		if (moonAge < 14.77)
-			return 'titleBgNightWaxingGibbous';
-
-		if (moonAge < 18.46)
-			return 'titleBgNight';
-
-		if (moonAge < 22.15)
-			return 'titleBgNightWaningGibbous';
-
-		if (moonAge < 25.84)
-			return 'titleBgNightLastQuarter';
-
-		return 'titleBgNightWaningCrescent';
+		return moonFor(Date.now().getTime() / 1000);
 	}
 
 	function setMoonBackground(name:String):Void

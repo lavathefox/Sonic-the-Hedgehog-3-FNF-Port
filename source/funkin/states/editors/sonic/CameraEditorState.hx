@@ -20,6 +20,7 @@ import sys.FileSystem;
 import sys.io.File;
 #end
 import backend.Sonic3Storage;
+import states.editors.SonicEditorMenu;
 import states.editors.content.FileDialogHandler;
 import states.editors.content.Prompt;
 

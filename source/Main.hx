@@ -222,7 +222,9 @@ class Main extends Sprite
     {
         #if sys
         var folder:String;
-        #if mobile
+        #if SWITCH_BUILD
+        folder = Path.join([backend.PlatformUtil.getWritableDir(), 'saves']);
+        #elseif mobile
         folder = Path.join([System.applicationStorageDirectory, 'sonic3-progress']);
         #else
         folder = Path.join([Sys.getCwd(), 'saves']);

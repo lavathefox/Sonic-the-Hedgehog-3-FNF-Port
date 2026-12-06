@@ -6,6 +6,8 @@ typedef SwitchConfigData =
 {
 	var configVersion:Int;
 	var emulatorMode:String;
+	var emulatorSafe:Bool;
+	var autoSafeMode:Bool;
 	var logToFile:Bool;
 	var logFlushEveryLine:Bool;
 	var logStateChanges:Bool;
@@ -14,6 +16,9 @@ typedef SwitchConfigData =
 	var gcOnStateSwitch:Bool;
 	var targetFps:Int;
 	var forceNoAntialiasing:Bool;
+	var disableShaders:Bool;
+	var disableGpuCache:Bool;
+	var lowQuality:Bool;
 }
 
 class SwitchConfig
@@ -27,8 +32,10 @@ class SwitchConfig
 	public static function defaults():SwitchConfigData
 	{
 		return {
-			configVersion: 1,
+			configVersion: 2,
 			emulatorMode: 'auto',
+			emulatorSafe: true,
+			autoSafeMode: true,
 			logToFile: true,
 			logFlushEveryLine: true,
 			logStateChanges: true,
@@ -36,7 +43,10 @@ class SwitchConfig
 			slowFrameMs: 250,
 			gcOnStateSwitch: true,
 			targetFps: 0,
-			forceNoAntialiasing: false
+			forceNoAntialiasing: false,
+			disableShaders: false,
+			disableGpuCache: false,
+			lowQuality: false
 		};
 	}
 
@@ -107,6 +117,8 @@ class SwitchConfig
 		var mode:String = readString(src, 'emulatorMode', data.emulatorMode).toLowerCase();
 		data.emulatorMode = (mode == 'on' || mode == 'off') ? mode : 'auto';
 
+		data.emulatorSafe = readBool(src, 'emulatorSafe', data.emulatorSafe);
+		data.autoSafeMode = readBool(src, 'autoSafeMode', data.autoSafeMode);
 		data.logToFile = readBool(src, 'logToFile', data.logToFile);
 		data.logFlushEveryLine = readBool(src, 'logFlushEveryLine', data.logFlushEveryLine);
 		data.logStateChanges = readBool(src, 'logStateChanges', data.logStateChanges);
@@ -115,6 +127,9 @@ class SwitchConfig
 		data.gcOnStateSwitch = readBool(src, 'gcOnStateSwitch', data.gcOnStateSwitch);
 		data.targetFps = Std.int(Math.max(0, Math.min(240, readInt(src, 'targetFps', data.targetFps))));
 		data.forceNoAntialiasing = readBool(src, 'forceNoAntialiasing', data.forceNoAntialiasing);
+		data.disableShaders = readBool(src, 'disableShaders', data.disableShaders);
+		data.disableGpuCache = readBool(src, 'disableGpuCache', data.disableGpuCache);
+		data.lowQuality = readBool(src, 'lowQuality', data.lowQuality);
 	}
 
 	static function readBool(src:Dynamic, key:String, fallback:Bool):Bool

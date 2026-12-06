@@ -1,6 +1,7 @@
-package backend;
+package backend.switch;
 
 import haxe.Timer;
+import lime.app.Application;
 import openfl.Lib;
 import openfl.events.Event;
 
@@ -15,20 +16,25 @@ extern "C" {
 #end
 class SwitchRuntime
 {
-	public static inline var VERSION:String = '1.0.0';
+	public static inline var VERSION:String = '1.1.0';
 
 	static inline var MAX_SLOW_FRAME_LOGS:Int = 100;
 	static inline var WARMUP_FRAMES:Int = 30;
+	static inline var STABLE_FRAMES:Int = 600;
+	static inline var BOOT_FLAG:String = 'crash/boot.flag';
 
 	public static var initialized(default, null):Bool = false;
 	public static var sdReady(default, null):Bool = false;
 	public static var likelyEmulator(default, null):Bool = false;
+	public static var safeMode(default, null):Bool = false;
+	public static var bootFailures(default, null):Int = 0;
 	public static var dataDir(default, null):String = '';
 
 	static var attached:Bool = false;
 	static var lastFrame:Float = 0;
 	static var frameCount:Int = 0;
 	static var slowFrameLogs:Int = 0;
+	static var stableFrames:Int = -1;
 
 	public static function init():Void
 	{
@@ -43,6 +49,7 @@ class SwitchRuntime
 			ensureFolders();
 			SwitchConfig.load(dataDir + '/' + SwitchConfig.FILE_NAME);
 			likelyEmulator = detectEmulator();
+			checkBootFlag();
 
 			if (SwitchConfig.data.logToFile)
 			{
@@ -54,6 +61,8 @@ class SwitchRuntime
 			SwitchLog.info(describe());
 			if (SwitchConfig.lastError != '')
 				SwitchLog.warn('switch_config.json: ' + SwitchConfig.lastError);
+			if (bootFailures > 0)
+				SwitchLog.warn('previous launch ended before the game became stable, failures in a row: ' + bootFailures);
 		}
 		catch (e:Dynamic) {}
 
@@ -66,12 +75,15 @@ class SwitchRuntime
 	{
 		#if SWITCH_BUILD
 		return 'Sonic3 FNF Switch runtime ' + VERSION + ' | horizon ' + getHorizonVersion() + ' | heap ' + Math.round(getHeapMB()) + ' MB | emulator '
-			+ (likelyEmulator ? 'likely' : 'unlikely') + ' | sd ' + (sdReady ? 'ready' : 'NOT ready') + ' | config '
-			+ (SwitchConfig.loadedFromFile ? 'loaded' : 'defaults');
+			+ (likelyEmulator ? 'likely' : 'unlikely') + ' | safe ' + (isSafe() ? 'on' : 'off') + ' | sd ' + (sdReady ? 'ready' : 'NOT ready')
+			+ ' | config ' + (SwitchConfig.loadedFromFile ? 'loaded' : 'defaults');
 		#else
 		return 'not a Switch build';
 		#end
 	}
+
+	public static function isSafe():Bool
+		return safeMode || (likelyEmulator && SwitchConfig.data.emulatorSafe);
 
 	public static function getHorizonVersion():String
 	{
@@ -147,12 +159,57 @@ class SwitchRuntime
 		return !FS.exists('sdmc:/atmosphere');
 	}
 
+	static function checkBootFlag():Void
+	{
+		if (sdReady)
+		{
+			var path:String = dataDir + '/' + BOOT_FLAG;
+
+			try
+			{
+				if (FS.exists(path))
+				{
+					var previous:Null<Int> = Std.parseInt(StringTools.trim(FS.getContent(path)));
+					bootFailures = (previous == null ? 0 : previous) + 1;
+				}
+
+				FS.saveContent(path, Std.string(bootFailures));
+				stableFrames = 0;
+			}
+			catch (e:Dynamic) {}
+		}
+
+		safeMode = bootFailures > 0 && SwitchConfig.data.autoSafeMode;
+	}
+
+	static function clearBootFlag():Void
+	{
+		try
+		{
+			var path:String = dataDir + '/' + BOOT_FLAG;
+			if (FS.exists(path))
+				FS.deleteFile(path);
+		}
+		catch (e:Dynamic) {}
+	}
+
 	static function onFrame(_:Event):Void
 	{
 		var now:Float = Timer.stamp();
 		var delta:Float = now - lastFrame;
 		lastFrame = now;
 		frameCount++;
+
+		if (stableFrames >= 0)
+		{
+			stableFrames++;
+			if (stableFrames >= STABLE_FRAMES)
+			{
+				stableFrames = -1;
+				clearBootFlag();
+				SwitchLog.breadcrumb('boot stable');
+			}
+		}
 
 		if (!attached)
 		{
@@ -176,8 +233,17 @@ class SwitchRuntime
 		attached = true;
 		FlxG.signals.preStateSwitch.add(onPreStateSwitch);
 		FlxG.signals.postStateSwitch.add(onPostStateSwitch);
+		if (Application.current != null)
+			Application.current.onExit.add(onExit);
 		applyTuning();
 		SwitchLog.breadcrumb('flixel attached, state ' + currentStateName());
+	}
+
+	static function onExit(_:Int):Void
+	{
+		clearBootFlag();
+		SwitchLog.breadcrumb('exit');
+		SwitchLog.close();
 	}
 
 	static function onPreStateSwitch():Void
@@ -198,16 +264,32 @@ class SwitchRuntime
 	static function applyTuning():Void
 	{
 		var cfg = SwitchConfig.data;
+		var safe:Bool = isSafe();
 
 		if (cfg.targetFps > 0)
 			setTargetFps(cfg.targetFps);
 
-		if (cfg.forceNoAntialiasing)
+		if (cfg.forceNoAntialiasing || safe)
 		{
 			FlxSprite.defaultAntialiasing = false;
-			if (ClientPrefs.data != null)
-				ClientPrefs.data.antialiasing = false;
+			forcePref('antialiasing', false);
 		}
+
+		if (cfg.disableShaders || safe)
+			forcePref('shaders', false);
+
+		if (cfg.disableGpuCache || safe)
+			forcePref('cacheOnGPU', false);
+
+		if (cfg.lowQuality)
+			forcePref('lowQuality', true);
+	}
+
+	static function forcePref(name:String, value:Dynamic):Void
+	{
+		var prefs:Dynamic = ClientPrefs.data;
+		if (prefs != null && Reflect.hasField(prefs, name))
+			Reflect.setField(prefs, name, value);
 	}
 
 	static function currentStateName():String

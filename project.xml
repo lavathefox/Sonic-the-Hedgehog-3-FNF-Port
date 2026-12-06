@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <project>
-    <!-- Sonic the Hedgehog 3 (FNF Port) - cross-platform build configuration -->
     <app title="Sonic the Hedgehog 3 (FNF Port)" file="Sonic3Funkin" packageName="me.funkin.sonic3" package="me.funkin.sonic3" main="Main" version="0.2.8" company="LavatheFox" />
     <app preloader="flixel.system.FlxPreloader" />
     <set name="APP_ID" value="0x0100f6c013bbc000" />
@@ -15,7 +14,6 @@
         <define name="GENS_FRONTEND" if="desktop" unless="switch" />
     </section>
 
-    <!-- Features are opt-in by platform: browser builds avoid native dependencies. -->
     <define name="MODS_ALLOWED" if="desktop || android || switch" />
     <define name="HSCRIPT_ALLOWED" if="desktop || mobile || switch" />
     <define name="LUA_ALLOWED" if="desktop || mobile || switch" unless="ios" />
@@ -50,7 +48,6 @@
 
     <ios deployment="12.0" binaries="arm64" devices="universal" if="ios" />
 
-    <!-- HTML5: the source_html5 classpath overrides browser-incompatible classes. -->
     <classpath name="source" />
     <classpath name="source/funkin" />
     <classpath name="source_html5" if="html5" />
@@ -59,9 +56,8 @@
     <window if="desktop" orientation="landscape" fullscreen="false" resizable="true" />
     <window if="GENS_FRONTEND" height="690" />
     <window if="mobile" orientation="landscape" fullscreen="true" width="0" height="0" resizable="false" />
-    <window if="switch" orientation="landscape" fullscreen="true" width="0" height="0" resizable="false" hardware="true" />
+    <window if="switch" orientation="landscape" fullscreen="true" width="0" height="0" resizable="false" hardware="true" vsync="true" antialiasing="0" />
 
-    <!-- Native mobile integrations. Scoped to Android to avoid other targets. -->
     <android permission="android.permission.INTERNET" if="android" />
     <android permission="android.permission.VIBRATE" if="android" />
     <android permission="android.permission.READ_EXTERNAL_STORAGE" if="android" />
@@ -72,12 +68,10 @@
     <template path="project/DeviceHelper.java" rename="app/src/main/java/me/funkin/sonic3/DeviceHelper.java" if="android" />
     <template path="project/HapticsHelper.java" rename="app/src/main/java/me/funkin/sonic3/HapticsHelper.java" if="android" />
 
-    <!-- Output layout -->
     <set name="BUILD_DIR" value="export/debug" if="debug" />
     <set name="BUILD_DIR" value="export/release" unless="debug" />
     <set name="BUILD_DIR" value="export/32bit" if="32bits" />
 
-    <!-- Browser audio uses MP3; native targets use OGG. -->
     <assets path="assets/fonts" />
     <assets path="assets/shared" exclude="*.ogg" if="html5" />
     <assets path="assets/shared" exclude="*.mp3" unless="html5" />
@@ -102,8 +96,6 @@
         <haxelib name="grig.audio" />
         <haxelib name="funkin.vis" />
     </section>
-    <!-- HTML5: the mod's songs are NOT bundled here. The workflow copies them next to the game
-         (export/release/html5/bin/assets/songs) and LoadingState downloads only the song you pick. -->
     <section if="html5">
         <assets path="html5_stage/shared" rename="assets/shared" exclude="*.ogg" />
         <assets path="html5_stage/fonts" rename="assets/fonts" exclude="*.ogg" />
@@ -119,7 +111,6 @@
         <assets path="alsoft.txt" rename="plugins/alsoft.conf" type="text" unless="windows" />
     </section>
 
-    <!-- Keep versions aligned with the existing repository. -->
     <haxelib name="flixel" version="5.6.1" />
     <haxelib name="flixel-addons" version="3.2.2" />
     <haxelib name="tjson" version="1.4.0" />
@@ -144,11 +135,15 @@
     <haxedef name="HXCPP_CHECK_POINTER" if="CRASH_HANDLER" />
     <haxedef name="HXCPP_STACK_LINE" if="CRASH_HANDLER" />
     <haxedef name="HXCPP_STACK_TRACE" if="CRASH_HANDLER" />
+    <section if="switch debug">
+        <haxedef name="HXCPP_CHECK_POINTER" />
+        <haxedef name="HXCPP_STACK_LINE" />
+        <haxedef name="HXCPP_STACK_TRACE" />
+    </section>
     <haxedef name="no-deprecation-warnings" />
     <haxedef name="message.reporting" value="pretty" />
     <haxedef name="hscriptPos" if="HSCRIPT_ALLOWED" />
 
-    <!-- Do not include nonexistent Haxe packages through unconditional macros. -->
     <assets path="art/icons/iconOG.png" rename="icon.png" if="linux || mac" />
     <icon path="art/icons/icon16.png" size="16" unless="switch" />
     <icon path="art/icons/icon32.png" size="32" unless="switch" />

@@ -12,7 +12,9 @@ extern "C" {
 	unsigned long long envGetHeapOverrideSize(void);
 	NxResult svcSetHeapSize(void** out_addr, unsigned long long size);
 
-	static const unsigned long long SONIC3_HEAP_STEPS[] = { 0x40000000ULL, 0x30000000ULL, 0x20000000ULL, 0x10000000ULL };
+	static const unsigned long long SONIC3_HEAP_STEPS[] = { 0x40000000ULL, 0x30000000ULL, 0x20000000ULL, 0x10000000ULL, 0x08000000ULL };
+
+	static char g_sonic3_static_heap[0x2000000] __attribute__((aligned(0x1000)));
 
 	static unsigned long long g_sonic3_heap_size = 0;
 
@@ -31,13 +33,19 @@ extern "C" {
 			for (unsigned int i = 0; i < sizeof(SONIC3_HEAP_STEPS) / sizeof(SONIC3_HEAP_STEPS[0]); i++)
 			{
 				void* tryAddr = 0;
-				if (svcSetHeapSize(&tryAddr, SONIC3_HEAP_STEPS[i]) == 0)
+				if (svcSetHeapSize(&tryAddr, SONIC3_HEAP_STEPS[i]) == 0 && tryAddr != 0)
 				{
 					addr = tryAddr;
 					size = SONIC3_HEAP_STEPS[i];
 					break;
 				}
 			}
+		}
+
+		if (addr == 0 || size == 0)
+		{
+			addr = (void*)g_sonic3_static_heap;
+			size = sizeof(g_sonic3_static_heap);
 		}
 
 		fake_heap_start = (char*)addr;

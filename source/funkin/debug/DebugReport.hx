@@ -2,7 +2,10 @@ package debug;
 
 import backend.Sonic3Storage;
 import debug.tools.BuildInfo;
+import debug.tools.FramerateCap;
 import debug.tools.ObjectCensus;
+import debug.tools.OverlayLayout;
+import debug.tools.SessionStats;
 import haxe.io.Path;
 import lime.system.Clipboard;
 import util.SystemUtil;
@@ -71,6 +74,7 @@ class DebugReport
 
 		out.add('Quality: ' + PerformanceGovernor.level.label() + ' (' + PerformanceGovernor.lastReason + ')'
 			+ (PerformanceGovernor.running ? '' : ' [governor off]') + '\n');
+		out.add('Framerate: ' + FramerateCap.label() + '\n');
 
 		if (Profiler.enabled)
 		{
@@ -78,8 +82,19 @@ class DebugReport
 				out.add('  ' + section.name + ': ' + MemoryMonitor.round(section.avgMs, 2) + ' ms (peak ' + MemoryMonitor.round(section.peakMs, 2) + ')\n');
 		}
 
+		out.add('\n-- Session --\n');
+
+		for (line in SessionStats.lines())
+			out.add(line + '\n');
+
+		out.add('Overlay: ' + OverlayLayout.describe() + '\n');
+
+		if (FrameRecorder.count > 0)
+			out.add('Last recording: ' + FrameRecorder.summary() + '\n');
+
 		out.add('\n-- Log (last ' + logLines + ') --\n');
 		out.add('Errors: ' + DebugLog.errorCount + ' • Warnings: ' + DebugLog.warningCount + '\n');
+		out.add('Levels: ' + DebugLog.levelSummary() + '\n');
 		out.add(DebugLog.tail(logLines) + '\n');
 
 		return out.toString();
@@ -104,11 +119,11 @@ class DebugReport
 		return writeFile('report', build());
 	}
 
-	public static function writeFile(prefix:String, content:String):Null<String>
+	public static function writeFile(prefix:String, content:String, extension:String = 'txt'):Null<String>
 	{
 		#if sys
 		final stamp:String = Date.now().toString().split(' ').join('_').split(':').join('-');
-		final name:String = prefix + '_' + stamp + '.txt';
+		final name:String = prefix + '_' + stamp + '.' + extension;
 
 		for (folder in candidateFolders())
 		{
@@ -140,4 +155,3 @@ class DebugReport
 		return folders;
 	}
 }
-

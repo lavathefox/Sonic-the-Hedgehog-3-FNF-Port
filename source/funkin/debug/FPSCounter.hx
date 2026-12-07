@@ -1,13 +1,21 @@
 package debug;
 
+import debug.DebugLog.LogEntry;
+import debug.DebugLog.LogLevel;
+import debug.OverlayHotkeys.OverlayAction;
 import debug.OverlayTheme.OverlayFont;
 import debug.OverlayTheme.OverlayPalette;
 import debug.Profiler.ProfilerSection;
 import debug.tools.BuildInfo;
+import debug.tools.FramerateCap;
+import debug.tools.InputMonitor;
 import debug.tools.ObjectCensus;
+import debug.tools.OverlayLayout;
 import debug.tools.OverlayOrder;
+import debug.tools.SessionStats;
 import flixel.FlxG;
 import haxe.Timer;
+import haxe.io.Path;
 import openfl.Lib;
 import openfl.display.Sprite;
 import openfl.events.Event;
@@ -18,6 +26,9 @@ import openfl.text.TextFieldAutoSize;
 #if SWITCH_BUILD
 import backend.nx.SwitchRuntime;
 import flixel.input.gamepad.FlxGamepadInputID;
+#end
+#if html5
+import flixel.input.keyboard.FlxKey;
 #end
 
 enum abstract DebugMode(Int) from Int to Int
@@ -30,6 +41,13 @@ enum abstract DebugMode(Int) from Int to Int
 	var GRAPH = 4;
 	var MEMORY = 5;
 	var CONSOLE = 6;
+
+	var LOG = 7;
+	var PROFILER = 8;
+	var OBJECTS = 9;
+	var INPUT = 10;
+	var SESSION = 11;
+	var DEVICE = 12;
 
 	@:op(A < B) static inline function lt(a:DebugMode, b:DebugMode):Bool
 		return (a : Int) < (b : Int);
@@ -54,6 +72,12 @@ enum abstract DebugMode(Int) from Int to Int
 			case 4: 'GRAPH';
 			case 5: 'MEMORY';
 			case 6: 'CONSOLE';
+			case 7: 'LOG';
+			case 8: 'PROFILER';
+			case 9: 'OBJECTS';
+			case 10: 'INPUT';
+			case 11: 'SESSION';
+			case 12: 'DEVICE';
 			default: 'FULL';
 		}
 	}
@@ -73,14 +97,16 @@ class FPSCounter extends Sprite
 	static inline var EDGE:Int = 3;
 	static inline var BAR_HEIGHT:Int = 4;
 	static inline var MAX_LINE_LENGTH:Int = 90;
+	static inline var COMPACT_LINES:Int = 3;
+	static inline var PANEL_GAP:Int = 4;
+	static inline var MODE_COUNT:Int = 13;
 	static inline var SAVE_KEY:String = 'debugOverlayMode';
 
-	static inline var KEY_F3:Int = 114;
-	static inline var KEY_F4:Int = 115;
-	static inline var KEY_F6:Int = 117;
-	static inline var KEY_F7:Int = 118;
+	static inline var KEY_PAGE_UP:Int = 33;
+	static inline var KEY_PAGE_DOWN:Int = 34;
+	static inline var KEY_END:Int = 35;
 
-	static final ORDER:Array<Int> = #if SWITCH_BUILD [0, 1, 4, 5, 2, 3, 6] #else [0, 1, 4, 5, 2, 3] #end;
+	static final ORDER:Array<Int> = #if SWITCH_BUILD [0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 11, 10] #else [0, 1, 4, 5, 2, 3, 7, 8, 9, 12, 11, 10] #end;
 
 	public var currentFPS(default, null):Int = 0;
 
@@ -89,6 +115,8 @@ class FPSCounter extends Sprite
 	public var memoryMegas(get, never):Float;
 
 	public var mode(default, set):DebugMode = DebugMode.NORMAL;
+
+	public var frozen(default, null):Bool = false;
 
 	public var updateInterval:Float = #if (mobile || SWITCH_BUILD) 0.5 #else 0.25 #end;
 
@@ -99,12 +127,19 @@ class FPSCounter extends Sprite
 	final baseColor:Int;
 	final customColor:Bool;
 
+	var logOverlay:LogOverlay;
+	var helpPanel:HelpPanel;
+
 	var baseX:Float;
 	var baseY:Float;
 	var lastStamp:Float = 0;
 	var sinceRefresh:Float = 0;
 	var wasHidden:Bool = true;
 	var profilerSuspended:Bool = false;
+	var graphWanted:Bool = false;
+
+	var overlayWidth:Float = 0;
+	var overlayHeight:Float = 0;
 
 	var notice:String = '';
 	var noticeUntil:Float = 0;
@@ -133,6 +168,9 @@ class FPSCounter extends Sprite
 		mouseChildren = false;
 
 		OverlayTheme.load();
+		OverlayLayout.load();
+		OverlayHotkeys.load();
+		SessionStats.attach();
 
 		label = new TextField();
 		label.selectable = false;
@@ -149,6 +187,11 @@ class FPSCounter extends Sprite
 		graph.visible = false;
 		addChild(graph);
 
+		logOverlay = new LogOverlay();
+		helpPanel = new HelpPanel();
+		addChild(logOverlay);
+		addChild(helpPanel);
+
 		instance = this;
 		lastStamp = Timer.stamp();
 
@@ -163,30 +206,65 @@ class FPSCounter extends Sprite
 		addEventListener(Event.ENTER_FRAME, onEnterFrame);
 	}
 
+	public static function modeLines():Array<String>
+	{
+		final rows:Array<String> = [];
+
+		for (i in 0...ORDER.length)
+		{
+			final item:DebugMode = ORDER[i];
+
+			rows.push((i < 10 ? Std.string((i + 1) % 10) : '-') + '  ' + item.label());
+		}
+
+		return rows;
+	}
+
 	public function raise():Bool
 	{
 		return OverlayOrder.raise(this);
 	}
 
-	public function cycleMode():Void
+	public function cycleMode(step:Int = 1):Void
 	{
+		final total:Int = ORDER.length;
 		final index:Int = ORDER.indexOf(mode);
-		mode = ORDER[(index + 1) % ORDER.length];
+
+		mode = ORDER[(((index + step) % total) + total) % total];
 		showNotice('Debug: ' + mode.label());
 	}
 
-	public function cycleFont():Void
+	public function previousMode():Void
 	{
-		final chosen:OverlayFont = OverlayTheme.cycleFont();
+		cycleMode(-1);
+	}
+
+	public function jumpToMode(index:Int):Void
+	{
+		if (index < 0 || index >= ORDER.length)
+			return;
+
+		mode = ORDER[index];
+		showNotice('Debug: ' + mode.label());
+	}
+
+	public function cycleFont(step:Int = 1):Void
+	{
+		final chosen:OverlayFont = OverlayTheme.cycleFont(step);
 		applyStyle();
-		showNotice('Font: ' + chosen.label);
+		showNotice('Font: ' + chosen.label + ' (' + OverlayTheme.fontPosition() + ')');
+	}
+
+	public function previousFont():Void
+	{
+		cycleFont(-1);
 	}
 
 	public function cyclePalette():Void
 	{
 		final chosen:OverlayPalette = OverlayTheme.cyclePalette();
 		applyStyle();
-		showNotice('Theme: ' + chosen.label);
+		showNotice('Theme: ' + chosen.label + ' (' + OverlayTheme.palettePosition() + ')');
 	}
 
 	public function cycleMemoryProfile():Void
@@ -195,13 +273,250 @@ class FPSCounter extends Sprite
 		showNotice('Memory profile: ' + backend.Optimizer.memoryProfileName());
 	}
 
+	public function cycleFramerate():Void
+	{
+		showNotice('Framerate: ' + FramerateCap.cycle());
+	}
+
+	public function restoreFramerate():Void
+	{
+		showNotice('Framerate: ' + FramerateCap.restore());
+	}
+
+	public function collectGarbage():Void
+	{
+		MemoryMonitor.collect(true);
+		showNotice('GC done: ' + MemoryMonitor.formatBytes(MemoryMonitor.heapBytes));
+	}
+
 	public function resetStats():Void
 	{
 		stats.reset();
 		MemoryMonitor.resetPeaks();
+		SessionStats.reset();
 		sinceRefresh = 0;
 		showNotice('Stats reset');
-		refresh();
+		refresh(true);
+	}
+
+	public function toggleHelp():Void
+	{
+		if (helpPanel.toggle())
+			helpPanel.refresh();
+
+		placePanels();
+	}
+
+	public function toggleLog():Void
+	{
+		if (logOverlay.toggle())
+			logOverlay.jumpToLatest();
+
+		placePanels();
+	}
+
+	public function cycleLogLevel():Void
+	{
+		final level:LogLevel = DebugLog.cycleViewLevel();
+
+		if (logOverlay.visible)
+			logOverlay.jumpToLatest();
+
+		showNotice('Log level: ' + level.label() + ' and up');
+	}
+
+	public function clearLog():Void
+	{
+		DebugLog.clear();
+
+		if (logOverlay.visible)
+			logOverlay.refresh();
+
+		showNotice('Log cleared');
+	}
+
+	public function dumpLog():Void
+	{
+		final path:Null<String> = DebugLog.dump();
+
+		showNotice(path != null ? 'Log saved: ' + Path.withoutDirectory(path) : 'Could not save log');
+	}
+
+	public function takeScreenshot():Void
+	{
+		final path:Null<String> = ScreenshotTool.capture();
+
+		showNotice(path != null ? 'Screenshot: ' + Path.withoutDirectory(path) : 'Screenshot failed');
+	}
+
+	public function toggleRecording():Void
+	{
+		if (FrameRecorder.recording)
+		{
+			showNotice('Recording ' + FrameRecorder.stop(), 4);
+		}
+		else
+		{
+			FrameRecorder.start();
+			showNotice('Recording frames');
+		}
+	}
+
+	public function toggleFreeze():Void
+	{
+		frozen = !frozen;
+		showNotice(frozen ? 'Overlay frozen' : 'Overlay live');
+	}
+
+	public function cycleAnchor():Void
+	{
+		final name:String = OverlayLayout.cycleAnchor();
+		positionOverlay();
+		placePanels();
+		showNotice('Position: ' + name);
+	}
+
+	public function cycleScale():Void
+	{
+		final value:Float = OverlayLayout.cycleScale();
+		positionOverlay();
+		showNotice('Overlay size: x' + value);
+	}
+
+	public function cycleOpacity():Void
+	{
+		final name:String = OverlayLayout.cycleOpacity();
+		applyStyle();
+		showNotice('Opacity: ' + name);
+	}
+
+	public function toggleCompact():Void
+	{
+		final enabled:Bool = OverlayLayout.toggleCompact();
+		updateGraphVisibility();
+		showNotice(enabled ? 'Compact on' : 'Compact off');
+	}
+
+	public function resetLayout():Void
+	{
+		OverlayLayout.reset();
+		updateGraphVisibility();
+		applyStyle();
+		positionOverlay();
+		placePanels();
+		showNotice('Layout reset');
+	}
+
+	public function clearInput():Void
+	{
+		InputMonitor.clear();
+		showNotice('Input history cleared');
+	}
+
+	public function rebind(action:Int, key:Int, ctrl:Bool = false, shift:Bool = false, alt:Bool = false):Void
+	{
+		OverlayHotkeys.bind(action, key, ctrl, shift, alt);
+		helpPanel.refresh();
+		placePanels();
+	}
+
+	public function resetHotkeys():Void
+	{
+		OverlayHotkeys.resetDefaults();
+		helpPanel.refresh();
+		placePanels();
+		showNotice('Hotkeys reset');
+	}
+
+	public function runAction(action:Int):Void
+	{
+		if (action >= OverlayHotkeys.JUMP_BASE)
+		{
+			jumpToMode(action - OverlayHotkeys.JUMP_BASE);
+			return;
+		}
+
+		final kind:OverlayAction = action;
+
+		switch (kind)
+		{
+			case OverlayAction.CYCLE_MODE:
+				cycleMode();
+
+			case OverlayAction.PREVIOUS_MODE:
+				previousMode();
+
+			case OverlayAction.RESET_STATS:
+				resetStats();
+
+			case OverlayAction.EXPORT_REPORT:
+				exportReport();
+
+			case OverlayAction.COLLECT_GARBAGE:
+				collectGarbage();
+
+			case OverlayAction.DUMP_LOG:
+				dumpLog();
+
+			case OverlayAction.CYCLE_FONT:
+				cycleFont();
+
+			case OverlayAction.PREVIOUS_FONT:
+				previousFont();
+
+			case OverlayAction.CYCLE_PALETTE:
+				cyclePalette();
+
+			case OverlayAction.CYCLE_MEMORY_PROFILE:
+				cycleMemoryProfile();
+
+			case OverlayAction.CYCLE_FRAMERATE:
+				cycleFramerate();
+
+			case OverlayAction.RESTORE_FRAMERATE:
+				restoreFramerate();
+
+			case OverlayAction.TOGGLE_HELP:
+				toggleHelp();
+
+			case OverlayAction.SCREENSHOT:
+				takeScreenshot();
+
+			case OverlayAction.TOGGLE_LOG:
+				toggleLog();
+
+			case OverlayAction.CYCLE_LOG_LEVEL:
+				cycleLogLevel();
+
+			case OverlayAction.CLEAR_LOG:
+				clearLog();
+
+			case OverlayAction.TOGGLE_RECORDING:
+				toggleRecording();
+
+			case OverlayAction.TOGGLE_FREEZE:
+				toggleFreeze();
+
+			case OverlayAction.CYCLE_ANCHOR:
+				cycleAnchor();
+
+			case OverlayAction.CYCLE_SCALE:
+				cycleScale();
+
+			case OverlayAction.CYCLE_OPACITY:
+				cycleOpacity();
+
+			case OverlayAction.TOGGLE_COMPACT:
+				toggleCompact();
+
+			case OverlayAction.RESET_LAYOUT:
+				resetLayout();
+
+			case OverlayAction.CLEAR_INPUT:
+				clearInput();
+
+			default:
+		}
 	}
 
 	public function showNotice(text:String, seconds:Float = 2.5):Void
@@ -210,7 +525,7 @@ class FPSCounter extends Sprite
 		noticeUntil = Timer.stamp() + seconds;
 
 		if (visible)
-			refresh();
+			refresh(true);
 	}
 
 	public function exportReport():Void
@@ -247,6 +562,9 @@ class FPSCounter extends Sprite
 		removeEventListener(Event.REMOVED_FROM_STAGE, onRemovedFromStage);
 		removeEventListener(Event.ENTER_FRAME, onEnterFrame);
 		removeStageListeners(stage);
+
+		InputMonitor.detach();
+		SessionStats.detach();
 
 		Profiler.enabled = false;
 		Profiler.detachFlixel();
@@ -286,10 +604,10 @@ class FPSCounter extends Sprite
 			if (profilerSuspended)
 			{
 				profilerSuspended = false;
-				Profiler.enabled = mode == DebugMode.FULL;
+				Profiler.enabled = wantsProfiler();
 			}
 
-			refresh();
+			refresh(true);
 			return;
 		}
 
@@ -303,6 +621,7 @@ class FPSCounter extends Sprite
 			return;
 
 		stats.push(dt * 1000);
+		FrameRecorder.push(dt * 1000);
 		Profiler.endFrame();
 
 		sinceRefresh += dt;
@@ -314,8 +633,11 @@ class FPSCounter extends Sprite
 		}
 	}
 
-	function refresh():Void
+	function refresh(force:Bool = false):Void
 	{
+		if (frozen && !force)
+			return;
+
 		final targetMs:Float = targetFrameMs();
 
 		stats.hitchThresholdMs = targetMs * 2;
@@ -327,15 +649,17 @@ class FPSCounter extends Sprite
 		taskTime = average;
 		currentFPS = average > 0 ? Math.round(1000 / average) : 0;
 
+		SessionStats.record(currentFPS);
+
 		MemoryMonitor.update();
 
 		final budget:Float = backend.Optimizer.memoryBudget();
 		memoryRatio = budget > 0 ? MemoryMonitor.heapBytes / budget : 0;
 
-		if (mode == DebugMode.FULL || mode == DebugMode.CONSOLE)
+		if (mode == DebugMode.FULL || mode == DebugMode.CONSOLE || mode == DebugMode.DEVICE)
 			DeviceMonitor.update();
 
-		if (mode == DebugMode.FULL)
+		if (mode == DebugMode.FULL || mode == DebugMode.OBJECTS)
 			ObjectCensus.update();
 
 		if (Timer.stamp() > noticeUntil)
@@ -346,6 +670,9 @@ class FPSCounter extends Sprite
 
 		if (graph.visible)
 			graph.redraw(stats, targetMs);
+
+		if (logOverlay.visible)
+			logOverlay.refresh();
 
 		layout();
 	}
@@ -379,8 +706,14 @@ class FPSCounter extends Sprite
 		label.textColor = currentBase();
 		label.x = PADDING + EDGE;
 
+		if (logOverlay != null)
+			logOverlay.applyStyle();
+
+		if (helpPanel != null)
+			helpPanel.applyStyle();
+
 		if (visible && instance == this)
-			refresh();
+			refresh(true);
 	}
 
 	static inline function usedBytes():Float
@@ -390,10 +723,16 @@ class FPSCounter extends Sprite
 
 	function buildText():String
 	{
-		final lines:Array<String> = [];
+		var lines:Array<String> = [];
+
+		if (frozen)
+			lines.push('» Frozen');
 
 		if (notice.length > 0)
 			lines.push('» ' + notice);
+
+		if (FrameRecorder.recording)
+			lines.push('» REC ' + FrameRecorder.count + ' frames');
 
 		final used:Float = usedBytes();
 
@@ -414,12 +753,33 @@ class FPSCounter extends Sprite
 			case DebugMode.CONSOLE:
 				addConsoleLines(lines);
 
+			case DebugMode.LOG:
+				addLogLines(lines);
+
+			case DebugMode.PROFILER:
+				addProfilerLines(lines);
+
+			case DebugMode.OBJECTS:
+				addObjectLines(lines);
+
+			case DebugMode.INPUT:
+				addInputLines(lines);
+
+			case DebugMode.SESSION:
+				addSessionLines(lines);
+
+			case DebugMode.DEVICE:
+				addDeviceLines(lines);
+
 			default:
 				addDetailedLines(lines);
 
 				if (mode == DebugMode.FULL)
 					addFullLines(lines);
 		}
+
+		if (OverlayLayout.compact && lines.length > COMPACT_LINES)
+			lines = lines.slice(0, COMPACT_LINES);
 
 		return lines.join('\n');
 	}
@@ -489,6 +849,124 @@ class FPSCounter extends Sprite
 		#else
 		addDetailedLines(lines);
 		#end
+	}
+
+	function addLogLines(lines:Array<String>):Void
+	{
+		lines.push('Log >= ' + DebugLog.viewLevel.label() + ' • ' + DebugLog.levelSummary());
+
+		final entries:Array<LogEntry> = DebugLog.recent(6, DebugLog.viewLevel);
+
+		for (entry in entries)
+			lines.push(shorten(DebugLog.format(entry)));
+
+		if (entries.length == 0)
+			lines.push('No entries at this level');
+	}
+
+	function addProfilerLines(lines:Array<String>):Void
+	{
+		lines.push(currentFPS + ' FPS • ' + fixed(taskTime, 1) + ' ms');
+
+		if (!Profiler.enabled)
+		{
+			lines.push('Profiler idle');
+			return;
+		}
+
+		final update:Null<ProfilerSection> = Profiler.find('update');
+		final draw:Null<ProfilerSection> = Profiler.find('draw');
+
+		if (update != null && draw != null)
+		{
+			lines.push('Update ' + fixed(update.avgMs, 2) + ' ms (peak ' + fixed(update.peakMs, 2) + ') • Draw ' + fixed(draw.avgMs, 2) + ' ms (peak '
+				+ fixed(draw.peakMs, 2) + ')');
+		}
+
+		var shown:Int = 0;
+
+		for (section in Profiler.top(14))
+		{
+			if (section.name == 'update' || section.name == 'draw' || section.avgMs < 0.01)
+				continue;
+
+			if (shown >= 6)
+				break;
+
+			lines.push(section.name + ' ' + fixed(section.avgMs, 2) + ' ms • peak ' + fixed(section.peakMs, 2) + ' • x' + section.calls);
+			shown++;
+		}
+
+		if (shown == 0)
+			lines.push('No custom sections');
+	}
+
+	function addObjectLines(lines:Array<String>):Void
+	{
+		lines.push('Objects: ' + ObjectCensus.total + ' (' + ObjectCensus.alive + ' alive)' + (ObjectCensus.truncated ? ' • (!) truncated' : ''));
+
+		var row:String = '';
+		var index:Int = 0;
+
+		for (entry in ObjectCensus.top(8))
+		{
+			row += (row.length > 0 ? ' • ' : '') + entry.name + ' ' + entry.count;
+			index++;
+
+			if (index % 2 == 0)
+			{
+				lines.push(row);
+				row = '';
+			}
+		}
+
+		if (row.length > 0)
+			lines.push(row);
+
+		lines.push('State: ' + stateName());
+	}
+
+	function addInputLines(lines:Array<String>):Void
+	{
+		lines.push('Held: ' + InputMonitor.heldLine());
+		lines.push('Last: ' + InputMonitor.lastLine(6));
+		lines.push('Rate: ' + InputMonitor.pressRate() + ' keys/s • total ' + InputMonitor.totalPresses);
+		lines.push('Pointer: ' + InputMonitor.pointerLine() + ' • ' + InputMonitor.padLine());
+	}
+
+	function addSessionLines(lines:Array<String>):Void
+	{
+		for (line in SessionStats.lines())
+			lines.push(line);
+
+		lines.push('Framerate: ' + FramerateCap.label() + ' • recording ' + (FrameRecorder.recording ? 'on' : 'off'));
+		lines.push('Overlay: ' + OverlayLayout.describe());
+		lines.push('Font: ' + OverlayTheme.font.label + ' (' + OverlayTheme.fontPosition() + ') • theme ' + OverlayTheme.palette.label);
+	}
+
+	function addDeviceLines(lines:Array<String>):Void
+	{
+		final device:String = DeviceMonitor.deviceLine();
+
+		if (device.length > 0)
+			lines.push(device);
+
+		final battery:Null<String> = DeviceMonitor.batteryLine();
+
+		if (battery != null)
+			lines.push('Battery: ' + battery);
+
+		final thermal:Null<String> = DeviceMonitor.thermalLine();
+
+		if (thermal != null)
+			lines.push('Thermal: ' + thermal);
+
+		final ram:Null<String> = DeviceMonitor.ramLine();
+
+		if (ram != null)
+			lines.push('RAM: ' + ram);
+
+		lines.push(BuildInfo.describe());
 	}
 
 	function addDetailedLines(lines:Array<String>):Void
@@ -574,7 +1052,7 @@ class FPSCounter extends Sprite
 		if (DebugLog.errorCount > 0 || DebugLog.warningCount > 0)
 			lines.push('Log: ' + DebugLog.errorCount + ' errors • ' + DebugLog.warningCount + ' warnings');
 
-		for (entry in DebugLog.recent(3))
+		for (entry in DebugLog.recent(3, DebugLog.viewLevel))
 			lines.push('> ' + shorten(DebugLog.format(entry)));
 	}
 
@@ -610,9 +1088,12 @@ class FPSCounter extends Sprite
 		if (showBar)
 			height = barY + BAR_HEIGHT + PADDING + 1;
 
+		overlayWidth = width;
+		overlayHeight = height;
+
 		graphics.clear();
 
-		graphics.beginFill(palette.panel, palette.alpha);
+		graphics.beginFill(palette.panel, OverlayLayout.panelAlpha(palette.alpha));
 		graphics.drawRoundRect(0, 0, width, height, 10, 10);
 		graphics.endFill();
 
@@ -636,12 +1117,68 @@ class FPSCounter extends Sprite
 			graphics.drawRoundRect(barX, barY, Math.max(BAR_HEIGHT, barW * ratio), BAR_HEIGHT, BAR_HEIGHT, BAR_HEIGHT);
 			graphics.endFill();
 		}
+
+		positionOverlay();
+		placePanels();
+	}
+
+	function placePanels():Void
+	{
+		if (logOverlay == null || helpPanel == null)
+			return;
+
+		final below:Bool = !OverlayLayout.isBottom();
+		final right:Bool = OverlayLayout.isRight();
+
+		var cursor:Float = below ? overlayHeight + PANEL_GAP : -PANEL_GAP;
+
+		cursor = placePanel(logOverlay, cursor, below, right);
+		placePanel(helpPanel, cursor, below, right);
+	}
+
+	function placePanel(panel:TextPanel, cursor:Float, below:Bool, right:Bool):Float
+	{
+		if (!panel.visible)
+			return cursor;
+
+		panel.x = right ? overlayWidth - panel.panelWidth : 0;
+
+		if (below)
+		{
+			panel.y = cursor;
+			return cursor + panel.panelHeight + PANEL_GAP;
+		}
+
+		panel.y = cursor - panel.panelHeight;
+		return panel.y - PANEL_GAP;
+	}
+
+	function baseScale():Float
+	{
+		#if (mobile || SWITCH_BUILD)
+		final stageHeight:Float = Lib.current.stage != null ? Lib.current.stage.stageHeight : 720;
+		return Math.max(1, Math.min(3, stageHeight / 720));
+		#else
+		return 1;
+		#end
 	}
 
 	function positionOverlay():Void
 	{
-		x = baseX + safeInsetX;
-		y = baseY + topInset;
+		final factor:Float = baseScale() * OverlayLayout.scale;
+
+		scaleX = factor;
+		scaleY = factor;
+
+		final owner = stage != null ? stage : Lib.current.stage;
+		final stageWidth:Float = owner != null ? owner.stageWidth : 960;
+		final stageHeight:Float = owner != null ? owner.stageHeight : 720;
+
+		final width:Float = overlayWidth * factor;
+		final height:Float = overlayHeight * factor;
+
+		x = OverlayLayout.isRight() ? stageWidth - width - baseX - safeInsetX : baseX + safeInsetX;
+		y = OverlayLayout.isBottom() ? stageHeight - height - baseY : baseY + topInset;
 	}
 
 	static function set_topInset(value:Float):Float
@@ -657,22 +1194,11 @@ class FPSCounter extends Sprite
 		return value;
 	}
 
-	function applyScale():Void
-	{
-		#if (mobile || SWITCH_BUILD)
-		final stageHeight:Float = Lib.current.stage != null ? Lib.current.stage.stageHeight : 720;
-		final factor:Float = Math.max(1, Math.min(3, stageHeight / 720));
-
-		scaleX = factor;
-		scaleY = factor;
-		#end
-	}
-
 	function set_mode(value:DebugMode):DebugMode
 	{
 		var raw:Int = value;
 
-		if (raw < 0 || raw > 6 || ORDER.indexOf(raw) < 0)
+		if (raw < 0 || raw >= MODE_COUNT || ORDER.indexOf(raw) < 0)
 			raw = DebugMode.NORMAL;
 
 		mode = raw;
@@ -681,18 +1207,32 @@ class FPSCounter extends Sprite
 		saveMode();
 
 		if (visible)
-			refresh();
+			refresh(true);
 
 		return mode;
 	}
 
+	inline function wantsProfiler():Bool
+	{
+		return mode == DebugMode.FULL || mode == DebugMode.PROFILER;
+	}
+
+	function updateGraphVisibility():Void
+	{
+		graph.visible = graphWanted && !OverlayLayout.compact;
+
+		if (visible && instance == this)
+			refresh(true);
+	}
+
 	function applyMode():Void
 	{
-		graph.visible = mode == DebugMode.DETAILED || mode == DebugMode.FULL || mode == DebugMode.GRAPH || mode == DebugMode.CONSOLE;
+		graphWanted = mode == DebugMode.DETAILED || mode == DebugMode.FULL || mode == DebugMode.GRAPH || mode == DebugMode.CONSOLE;
+		graph.visible = graphWanted && !OverlayLayout.compact;
 
 		MemoryMonitor.scanTextures = mode == DebugMode.DETAILED || mode == DebugMode.FULL || mode == DebugMode.MEMORY || mode == DebugMode.CONSOLE;
 
-		if (mode == DebugMode.FULL)
+		if (wantsProfiler())
 		{
 			Profiler.attachFlixel();
 			Profiler.enabled = visible;
@@ -734,7 +1274,6 @@ class FPSCounter extends Sprite
 	function onAddedToStage(_:Event):Void
 	{
 		raise();
-		applyScale();
 		positionOverlay();
 
 		final owner = stage;
@@ -744,6 +1283,12 @@ class FPSCounter extends Sprite
 
 		owner.addEventListener(Event.RESIZE, onStageResize);
 
+		InputMonitor.attach(owner);
+
+		#if html5
+		protectBrowserKeys();
+		#end
+
 		#if mobile
 		owner.addEventListener(MouseEvent.MOUSE_DOWN, onPointerDown);
 		owner.addEventListener(MouseEvent.MOUSE_UP, onPointerUp);
@@ -752,9 +1297,33 @@ class FPSCounter extends Sprite
 		#end
 	}
 
+	#if html5
+	function protectBrowserKeys():Void
+	{
+		try
+		{
+			if (FlxG.keys == null)
+				return;
+
+			final keys:Array<FlxKey> = [FlxKey.F1, FlxKey.F2, FlxKey.F3, FlxKey.F4, FlxKey.F5, FlxKey.F6, FlxKey.F7, FlxKey.F8, FlxKey.F9, FlxKey.F10];
+			final current:Array<FlxKey> = FlxG.keys.preventDefaultKeys == null ? [] : FlxG.keys.preventDefaultKeys;
+
+			for (key in keys)
+			{
+				if (current.indexOf(key) < 0)
+					current.push(key);
+			}
+
+			FlxG.keys.preventDefaultKeys = current;
+		}
+		catch (e:Dynamic) {}
+	}
+	#end
+
 	function onRemovedFromStage(_:Event):Void
 	{
 		removeStageListeners(stage);
+		InputMonitor.detach();
 	}
 
 	function removeStageListeners(owner:Null<openfl.display.Stage>):Void
@@ -774,7 +1343,6 @@ class FPSCounter extends Sprite
 
 	function onStageResize(_:Event):Void
 	{
-		applyScale();
 		positionOverlay();
 	}
 
@@ -784,36 +1352,33 @@ class FPSCounter extends Sprite
 		if (!hotkeysEnabled || !visible)
 			return;
 
-		switch (event.keyCode)
+		if (logOverlay.visible)
 		{
-			case KEY_F3:
-				if (event.shiftKey)
-					resetStats();
-				else
-					cycleMode();
+			switch (event.keyCode)
+			{
+				case KEY_PAGE_UP:
+					logOverlay.scroll(logOverlay.lineCount);
+					placePanels();
+					return;
 
-			case KEY_F4:
-				if (event.shiftKey)
-				{
-					MemoryMonitor.collect(true);
-					showNotice('GC done: ' + MemoryMonitor.formatBytes(MemoryMonitor.heapBytes));
-				}
-				else
-				{
-					exportReport();
-				}
+				case KEY_PAGE_DOWN:
+					logOverlay.scroll(-logOverlay.lineCount);
+					placePanels();
+					return;
 
-			case KEY_F6:
-				if (event.shiftKey)
-					cyclePalette();
-				else
-					cycleFont();
+				case KEY_END:
+					logOverlay.jumpToLatest();
+					placePanels();
+					return;
 
-			case KEY_F7:
-				cycleMemoryProfile();
-
-			default:
+				default:
+			}
 		}
+
+		final action:Int = OverlayHotkeys.resolve(event);
+
+		if (action >= 0)
+			runAction(action);
 	}
 	#end
 
@@ -895,6 +1460,26 @@ class FPSCounter extends Sprite
 			{
 				comboUsed = true;
 				resetStats();
+			}
+			else if (pads.anyJustPressed(FlxGamepadInputID.DPAD_UP))
+			{
+				comboUsed = true;
+				toggleHelp();
+			}
+			else if (pads.anyJustPressed(FlxGamepadInputID.DPAD_DOWN))
+			{
+				comboUsed = true;
+				toggleLog();
+			}
+			else if (pads.anyJustPressed(FlxGamepadInputID.DPAD_LEFT))
+			{
+				comboUsed = true;
+				previousMode();
+			}
+			else if (pads.anyJustPressed(FlxGamepadInputID.DPAD_RIGHT))
+			{
+				comboUsed = true;
+				cycleFramerate();
 			}
 			else if (!comboUsed && now - comboStart >= 1.0)
 			{

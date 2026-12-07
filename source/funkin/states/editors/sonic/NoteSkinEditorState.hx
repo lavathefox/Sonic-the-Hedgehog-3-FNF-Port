@@ -4,6 +4,7 @@ import haxe.Json;
 import lime.system.Clipboard;
 import flixel.math.FlxPoint;
 import flixel.util.FlxSpriteUtil;
+import states.editors.sonic.SonicEditorBase.SonicField;
 
 typedef NSFall =
 {

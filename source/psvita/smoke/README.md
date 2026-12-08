@@ -17,22 +17,24 @@ A successful build alone would not prove controller input, touch input, audio, s
 
 ## Vita backend status
 
-The public candidate found during research is [KubsHD/lime-vita](https://github.com/KubsHD/lime-vita). It is a full Lime fork whose Haxelib metadata identifies it as Lime 7.9.1. It is not a separate `lime-vita` Haxelib dependency.
+Lime 8.1.2 declares a Vita target that expects a handler and Haxelib dependency named `lime-vita`. The actual package source and a compatible version have not yet been verified.
 
-Because this repository uses Lime 8.1.2, the smoke project is not yet wired to that backend. Do not run a Vita build command against the current dependency set and assume it is supported. The next step is to adapt or validate the backend separately.
+The public candidate found during research is [KubsHD/lime-vita](https://github.com/KubsHD/lime-vita). It is a full Lime fork whose Haxelib metadata identifies it as Lime 7.9.1. It is not the separate `lime-vita` package requested by Lime 8.1.2.
+
+Because this repository uses Lime 8.1.2, the smoke project is not yet wired to a verified backend. Do not run a Vita build command against the current dependency set and assume it is supported. The next step is to locate the actual package or adapt the legacy backend separately.
 
 ## Build environment
 
 Use Linux or WSL2 with VitaSDK installed and configured. The legacy fork currently expects VitaSDK tools under `/usr/local/vitasdk/bin`.
 
-No Vita build command is provided yet because the current smoke project and the legacy backend have not been made compatible.
+No Vita build command is provided yet because the current smoke project and the available legacy backend have not been made compatible.
 
 ## Current validation status
 
 - Test scene and project files: prepared
-- Public Lime Vita fork: located
-- Fork version: Lime 7.9.1
-- Main project Lime version: 8.1.2
+- Lime 8.1.2 Vita target declaration: confirmed
+- Compatible `lime-vita` package source: not verified
+- Public legacy fork: located (Lime 7.9.1)
 - Backend compatibility with this project: not verified
 - Haxe/hxcpp compatibility: not verified
 - Vita compilation: not run

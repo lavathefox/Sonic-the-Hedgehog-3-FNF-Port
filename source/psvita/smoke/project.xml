@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<project>
+    <meta title="Sonic 3 FNF Port - Vita Smoke Test" package="me.funkin.sonic3.vita.smoke" version="0.1.0" company="LavatheFox" />
+    <app main="Main" path="export" file="Sonic3VitaSmoke" />
+    <window width="960" height="544" fps="60" background="#101820" />
+    <source path="source" />
+    <haxelib name="lime" version="8.1.2" />
+    <haxelib name="openfl" version="9.3.3" />
+    <haxelib name="flixel" version="5.6.1" />
+    <haxelib name="lime-vita" if="vita" />
+</project>

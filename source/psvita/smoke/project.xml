@@ -7,5 +7,4 @@
     <haxelib name="lime" version="8.1.2" />
     <haxelib name="openfl" version="9.3.3" />
     <haxelib name="flixel" version="5.6.1" />
-    <haxelib name="lime-vita" if="vita" />
 </project>

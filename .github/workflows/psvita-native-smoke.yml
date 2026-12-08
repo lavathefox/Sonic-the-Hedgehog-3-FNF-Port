@@ -31,6 +31,7 @@ jobs:
         run: |
           curl -fsSL https://github.com/vitasdk/vdpm/releases/latest/download/bootstrap-vitasdk.sh | VITASDK_CHANNEL=2026.08 bash
           echo "$VITASDK/bin" >> "$GITHUB_PATH"
+          vdpm install libvita2d
 
       - name: Configure Vita project
         run: |

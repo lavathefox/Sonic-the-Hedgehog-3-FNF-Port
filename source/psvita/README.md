@@ -36,6 +36,6 @@ The workflow `.github/workflows/psvita-native-smoke.yml` attempts to build this 
 
 ## Build requirements
 
-The official VitaSDK documentation recommends Linux or WSL2. The native smoke project uses the SDK's `vita.toolchain.cmake` and `vita.cmake` files. See [VitaSDK](https://vitasdk.org/) and [official samples](https://github.com/vitasdk/samples).
+The official VitaSDK documentation recommends Linux or WSL2. The native smoke project uses the SDK's `vita.toolchain.cmake` and `vita.cmake` files. The first kernel-only test successfully compiled and packaged a VPK in GitHub Actions. It has since been expanded to use libvita2d for a visible 960x544 graphics test and controller input; that expanded build is awaiting its CI result. See [VitaSDK](https://vitasdk.org/) and [official samples](https://github.com/vitasdk/samples).
 
 No successful Vita compilation, VPK artifact, emulator launch, or hardware test is claimed until the corresponding CI or runtime result is available.

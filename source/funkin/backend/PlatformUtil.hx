@@ -9,6 +9,7 @@ class PlatformUtil
 		#elseif android 'android'
 		#elseif ios 'ios'
 		#elseif html5 'html5'
+		#elseif vita 'psvita'
 		#elseif CONSOLE_BUILD 'console'
 		#else 'unknown'
 		#end;
@@ -20,8 +21,9 @@ class PlatformUtil
 	public static inline var isDesktop:Bool = #if desktop true #else false #end;
 	public static inline var isMobile:Bool = #if mobile true #else false #end;
 	public static inline var isWeb:Bool = #if html5 true #else false #end;
+	public static inline var isVita:Bool = #if vita true #else false #end;
 
-	public static inline var usesTouchControls:Bool = #if mobile true #else false #end;
+	public static inline var usesTouchControls:Bool = #if (mobile || vita) true #else false #end;
 
 	public static inline var supportsMods:Bool = #if MODS_ALLOWED true #else false #end;
 	public static inline var supportsLua:Bool = #if LUA_ALLOWED true #else false #end;
@@ -34,7 +36,7 @@ class PlatformUtil
 
 	public static inline var canQuit:Bool = #if (html5 || ios) false #else true #end;
 
-	public static inline var hasKeyboard:Bool = #if (mobile || CONSOLE_BUILD) false #else true #end;
+	public static inline var hasKeyboard:Bool = #if (mobile || CONSOLE_BUILD || vita) false #else true #end;
 
 	public static inline var DATA_DIR:String = #if SWITCH_BUILD 'sdmc:/switch/Sonic3-FNF-Port' #else '.' #end;
 

@@ -32,6 +32,7 @@ typedef SwitchConfigData =
 	var joyConMode:String;
 	var padLossGrace:Float;
 	var padLossGraceEmulator:Float;
+	var inputDebug:Bool;
 }
 
 class SwitchConfig
@@ -45,7 +46,7 @@ class SwitchConfig
 	public static function defaults():SwitchConfigData
 	{
 		return {
-			configVersion: 4,
+			configVersion: 5,
 			emulatorMode: 'auto',
 			emulatorSafe: true,
 			autoSafeMode: true,
@@ -70,7 +71,8 @@ class SwitchConfig
 			pauseOnDisconnect: true,
 			joyConMode: 'auto',
 			padLossGrace: 1.5,
-			padLossGraceEmulator: 3.0
+			padLossGraceEmulator: 3.0,
+			inputDebug: false
 		};
 	}
 
@@ -175,6 +177,7 @@ class SwitchConfig
 		data.joyConMode = (joy == 'on' || joy == 'off') ? joy : 'auto';
 		data.padLossGrace = bound(readFloat(src, 'padLossGrace', data.padLossGrace), 0, 10);
 		data.padLossGraceEmulator = bound(readFloat(src, 'padLossGraceEmulator', data.padLossGraceEmulator), 0, 15);
+		data.inputDebug = readBool(src, 'inputDebug', data.inputDebug);
 	}
 
 	static function bound(value:Float, low:Float, high:Float):Float

@@ -29,6 +29,9 @@ typedef SwitchConfigData =
 	var menuRepeatRate:Float;
 	var mirrorMobileCodes:Bool;
 	var pauseOnDisconnect:Bool;
+	var joyConMode:String;
+	var padLossGrace:Float;
+	var padLossGraceEmulator:Float;
 }
 
 class SwitchConfig
@@ -42,7 +45,7 @@ class SwitchConfig
 	public static function defaults():SwitchConfigData
 	{
 		return {
-			configVersion: 3,
+			configVersion: 4,
 			emulatorMode: 'auto',
 			emulatorSafe: true,
 			autoSafeMode: true,
@@ -64,7 +67,10 @@ class SwitchConfig
 			menuRepeatDelay: 0.4,
 			menuRepeatRate: 0.09,
 			mirrorMobileCodes: true,
-			pauseOnDisconnect: true
+			pauseOnDisconnect: true,
+			joyConMode: 'auto',
+			padLossGrace: 1.5,
+			padLossGraceEmulator: 3.0
 		};
 	}
 
@@ -164,6 +170,11 @@ class SwitchConfig
 		data.menuRepeatRate = bound(readFloat(src, 'menuRepeatRate', data.menuRepeatRate), 0.03, 0.5);
 		data.mirrorMobileCodes = readBool(src, 'mirrorMobileCodes', data.mirrorMobileCodes);
 		data.pauseOnDisconnect = readBool(src, 'pauseOnDisconnect', data.pauseOnDisconnect);
+
+		var joy:String = readString(src, 'joyConMode', data.joyConMode).toLowerCase();
+		data.joyConMode = (joy == 'on' || joy == 'off') ? joy : 'auto';
+		data.padLossGrace = bound(readFloat(src, 'padLossGrace', data.padLossGrace), 0, 10);
+		data.padLossGraceEmulator = bound(readFloat(src, 'padLossGraceEmulator', data.padLossGraceEmulator), 0, 15);
 	}
 
 	static function bound(value:Float, low:Float, high:Float):Float

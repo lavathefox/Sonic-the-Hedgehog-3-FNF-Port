@@ -211,6 +211,7 @@ class SwitchInput
 		if (tick % PAD_REFRESH_TICKS == 0)
 			SwitchPads.refresh();
 
+		SwitchInputDebug.update();
 		updatePulses(controls, now);
 		mirrorMobile(controls);
 

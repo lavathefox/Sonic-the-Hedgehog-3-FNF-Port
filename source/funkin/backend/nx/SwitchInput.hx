@@ -22,6 +22,8 @@ class SwitchInput
 	public static var defaultsInstalled(default, null):Bool = false;
 	public static var mirrorStates:Array<Class<Dynamic>> = [DataSelectState];
 
+	static inline var PAD_REFRESH_TICKS:Int = 30;
+
 	static final REPEAT_ACTIONS:Array<String> = ['ui_up', 'ui_down', 'ui_left', 'ui_right'];
 
 	static final STICK_KEYS:Map<String, FlxGamepadInputID> = [
@@ -29,6 +31,13 @@ class SwitchInput
 		'ui_down' => FlxGamepadInputID.LEFT_STICK_DIGITAL_DOWN,
 		'ui_left' => FlxGamepadInputID.LEFT_STICK_DIGITAL_LEFT,
 		'ui_right' => FlxGamepadInputID.LEFT_STICK_DIGITAL_RIGHT
+	];
+
+	static final NOTE_STICK_KEYS:Map<String, FlxGamepadInputID> = [
+		'note_up' => FlxGamepadInputID.LEFT_STICK_DIGITAL_UP,
+		'note_down' => FlxGamepadInputID.LEFT_STICK_DIGITAL_DOWN,
+		'note_left' => FlxGamepadInputID.LEFT_STICK_DIGITAL_LEFT,
+		'note_right' => FlxGamepadInputID.LEFT_STICK_DIGITAL_RIGHT
 	];
 
 	static final STOCK_NOTE_BINDS:Map<String, Array<FlxGamepadInputID>> = [
@@ -49,6 +58,8 @@ class SwitchInput
 	static var nextPulse:Map<String, Float> = new Map();
 	static var pulses:Map<String, Bool> = new Map();
 	static var padLossPending:Bool = false;
+	static var padLossAt:Float = 0;
+	static var tick:Int = 0;
 
 	public static function attach():Void
 	{
@@ -58,11 +69,15 @@ class SwitchInput
 		attached = true;
 		installDefaults();
 		tunePads();
+		SwitchPads.refresh();
 		FlxG.signals.preUpdate.add(update);
 		FlxG.gamepads.deviceConnected.add(onConnected);
 		FlxG.gamepads.deviceDisconnected.add(onDisconnected);
-		SwitchLog.breadcrumb('input attached, pads ' + FlxG.gamepads.numActiveGamepads);
+		SwitchLog.breadcrumb('input attached, pads ' + FlxG.gamepads.numActiveGamepads + ', ' + describePad());
 	}
+
+	public static function describePad():String
+		return 'pad "' + SwitchPads.padName + '" single ' + SwitchPads.single + ' pro ' + SwitchPads.pro;
 
 	public static function translate(id:FlxGamepadInputID):FlxGamepadInputID
 	{
@@ -94,10 +109,11 @@ class SwitchInput
 
 	public static function gamepadKeys(action:String, binds:Array<FlxGamepadInputID>):Array<FlxGamepadInputID>
 	{
-		if (!SwitchConfig.data.stickAsDpad)
-			return binds;
-
-		var stick:Null<FlxGamepadInputID> = STICK_KEYS.get(action);
+		var stick:Null<FlxGamepadInputID> = null;
+		if (SwitchConfig.data.stickAsDpad)
+			stick = STICK_KEYS.get(action);
+		if (stick == null && SwitchPads.single)
+			stick = NOTE_STICK_KEYS.get(action);
 		if (stick == null || binds.indexOf(stick) >= 0)
 			return binds;
 
@@ -170,12 +186,16 @@ class SwitchInput
 	static function onConnected(pad:FlxGamepad):Void
 	{
 		tune(pad);
-		SwitchLog.info('controller connected, active pads ' + FlxG.gamepads.numActiveGamepads);
+		padLossPending = false;
+		SwitchPads.refresh();
+		SwitchLog.info('controller connected, active pads ' + FlxG.gamepads.numActiveGamepads + ', ' + describePad());
 	}
 
 	static function onDisconnected(pad:FlxGamepad):Void
 	{
 		padLossPending = true;
+		padLossAt = Timer.stamp();
+		SwitchPads.refresh();
 		SwitchLog.info('controller disconnected');
 	}
 
@@ -185,11 +205,17 @@ class SwitchInput
 		if (controls == null)
 			return;
 
-		updatePulses(controls, Timer.stamp());
+		var now:Float = Timer.stamp();
+
+		tick++;
+		if (tick % PAD_REFRESH_TICKS == 0)
+			SwitchPads.refresh();
+
+		updatePulses(controls, now);
 		mirrorMobile(controls);
 
 		if (padLossPending)
-			resolvePadLoss();
+			resolvePadLoss(now);
 	}
 
 	static function updatePulses(controls:Controls, now:Float):Void
@@ -250,11 +276,22 @@ class SwitchInput
 		MobileControls.bJustPressed = on && controls.justPressedRaw('back');
 	}
 
-	static function resolvePadLoss():Void
+	static function resolvePadLoss(now:Float):Void
 	{
+		if (FlxG.gamepads.numActiveGamepads > 0)
+		{
+			padLossPending = false;
+			return;
+		}
+
+		var cfg = SwitchConfig.data;
+		var grace:Float = SwitchRuntime.likelyEmulator ? cfg.padLossGraceEmulator : cfg.padLossGrace;
+		if (now - padLossAt < grace)
+			return;
+
 		padLossPending = false;
 
-		if (!SwitchConfig.data.pauseOnDisconnect || FlxG.gamepads.numActiveGamepads > 0)
+		if (!cfg.pauseOnDisconnect)
 			return;
 
 		SwitchLog.warn('all controllers disconnected');

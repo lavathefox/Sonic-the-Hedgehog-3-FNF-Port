@@ -1,0 +1,137 @@
+package backend.nx;
+
+#if SWITCH_BUILD
+import flixel.FlxG;
+import flixel.input.gamepad.FlxGamepad;
+import flixel.input.gamepad.FlxGamepadInputID;
+
+import openfl.text.TextField;
+import openfl.text.TextFormat;
+#end
+
+class SwitchInputDebug
+{
+	#if SWITCH_BUILD
+	public static var visible(default, null):Bool = false;
+
+	static var field:TextField;
+	static var frame:Int = 0;
+
+	static final BUTTONS:Array<{id:FlxGamepadInputID, label:String}> = [
+		{id: FlxGamepadInputID.A, label: 'A'},
+		{id: FlxGamepadInputID.B, label: 'B'},
+		{id: FlxGamepadInputID.X, label: 'X'},
+		{id: FlxGamepadInputID.Y, label: 'Y'},
+		{id: FlxGamepadInputID.DPAD_UP, label: 'UP'},
+		{id: FlxGamepadInputID.DPAD_DOWN, label: 'DOWN'},
+		{id: FlxGamepadInputID.DPAD_LEFT, label: 'LEFT'},
+		{id: FlxGamepadInputID.DPAD_RIGHT, label: 'RIGHT'},
+		{id: FlxGamepadInputID.LEFT_SHOULDER, label: 'L'},
+		{id: FlxGamepadInputID.RIGHT_SHOULDER, label: 'R'},
+		{id: FlxGamepadInputID.LEFT_TRIGGER, label: 'ZL'},
+		{id: FlxGamepadInputID.RIGHT_TRIGGER, label: 'ZR'},
+		{id: FlxGamepadInputID.START, label: 'PLUS'},
+		{id: FlxGamepadInputID.BACK, label: 'MINUS'},
+		{id: FlxGamepadInputID.LEFT_STICK_CLICK, label: 'LSTICK'},
+		{id: FlxGamepadInputID.RIGHT_STICK_CLICK, label: 'RSTICK'}
+	];
+
+	public static function update():Void
+	{
+		if (!SwitchConfig.data.inputDebug)
+		{
+			if (visible)
+				hide();
+			return;
+		}
+
+		if (FlxG.gamepads.anyPressed(FlxGamepadInputID.LEFT_SHOULDER)
+			&& FlxG.gamepads.anyPressed(FlxGamepadInputID.RIGHT_SHOULDER)
+			&& FlxG.gamepads.anyJustPressed(FlxGamepadInputID.BACK))
+		{
+			if (visible)
+				hide();
+			else
+				show();
+		}
+
+		if (!visible)
+			return;
+
+		frame++;
+		if (frame % 6 == 0)
+			field.text = describe();
+	}
+
+	static function show():Void
+	{
+		if (field == null)
+		{
+			field = new TextField();
+			field.defaultTextFormat = new TextFormat('_sans', 16, 0xFFFFFF);
+			field.background = true;
+			field.backgroundColor = 0x000000;
+			field.selectable = false;
+			field.mouseEnabled = false;
+			field.multiline = true;
+			field.width = 560;
+			field.height = 230;
+			field.x = 8;
+			field.y = 8;
+		}
+
+		FlxG.game.addChild(field);
+		visible = true;
+		frame = 0;
+		field.text = describe();
+	}
+
+	static function hide():Void
+	{
+		if (field != null && field.parent != null)
+			field.parent.removeChild(field);
+		visible = false;
+	}
+
+	static function describe():String
+	{
+		var pad:FlxGamepad = FlxG.gamepads.lastActive;
+		var lines:Array<String> = [];
+
+		lines.push('pads: ' + FlxG.gamepads.numActiveGamepads);
+		lines.push('name: ' + SwitchPads.padName);
+		lines.push('single joy-con: ' + SwitchPads.single + '   pro: ' + SwitchPads.pro);
+		lines.push('emulator: ' + SwitchRuntime.likelyEmulator);
+		lines.push('swap face: ' + SwitchConfig.data.swapFaceButtons + '   stick as dpad: ' + SwitchConfig.data.stickAsDpad);
+
+		if (pad == null)
+		{
+			lines.push('no controller');
+			return lines.join('\n');
+		}
+
+		lines.push('stick: ' + round(pad.analog.value.LEFT_STICK_X) + ', ' + round(pad.analog.value.LEFT_STICK_Y));
+		lines.push('right stick: ' + round(pad.analog.value.RIGHT_STICK_X) + ', ' + round(pad.analog.value.RIGHT_STICK_Y));
+
+		var held:Array<String> = [];
+		for (button in BUTTONS)
+		{
+			var down:Bool = false;
+			try
+			{
+				down = pad.pressed(button.id);
+			}
+			catch (e:Dynamic) {}
+			if (down)
+				held.push(button.label);
+		}
+		lines.push('pressed: ' + (held.length > 0 ? held.join(' ') : '-'));
+		lines.push('close: L + R + MINUS');
+
+		return lines.join('\n');
+	}
+
+	static inline function round(value:Float):Float
+		return Math.round(value * 100) / 100;
+	#end
+}

@@ -9,7 +9,8 @@ else
 TOOLS := $(OO_PS4_TOOLCHAIN)/bin/linux
 endif
 
-SRCS := main.c $(filter-out lua/lua.c lua/luac.c,$(wildcard lua/*.c))
+LUAEXCLUDE := lua.c luac.c onelua.c ltests.c linit.c liolib.c loslib.c loadlib.c ldblib.c lcorolib.c lutf8lib.c
+SRCS := main.c $(filter-out $(addprefix lua/,$(LUAEXCLUDE)),$(wildcard lua/*.c))
 OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(SRCS))
 
 CFLAGS := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -c -DLUA_USE_C89 -Ilua -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include

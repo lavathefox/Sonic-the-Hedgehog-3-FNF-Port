@@ -16,7 +16,7 @@ curl -fsSL "https://www.lua.org/ftp/lua-$version.tar.gz" -o "$work/lua.tar.gz"
 echo "$sha256  $work/lua.tar.gz" | sha256sum -c -
 tar -xzf "$work/lua.tar.gz" -C "$work"
 
-src="$work/lua-$version/src"
+src="$work/lua-$version/etc"
 mkdir -p "$work/obj"
 
 for file in "$src"/*.c; do

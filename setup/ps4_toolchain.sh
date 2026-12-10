@@ -20,7 +20,10 @@ if [ -n "${GITHUB_TOKEN:-}" ]; then
 	auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
 fi
 
-curl -fsSL "${auth[@]}" -H "Accept: application/vnd.github+json" "$api" -o "$work/release.json"
+curl -fsSL --retry 3 "${auth[@]}" -H "Accept: application/vnd.github+json" "$api" -o "$work/release.json" || {
+	echo "::error::could not read $api" >&2
+	exit 1
+}
 
 python3 - "$work/release.json" > "$work/asset.txt" <<'PY'
 import json, sys
@@ -46,13 +49,16 @@ def score(a):
 
 data = None
 ranked = []
-for release in releases:
-    if release.get("draft"):
-        continue
-    candidates = sorted(archives_of(release), key=score, reverse=True)
-    if candidates and score(candidates[0]) >= 0:
-        data = release
-        ranked = candidates
+for minimum in (1, 0):
+    for release in releases:
+        if release.get("draft"):
+            continue
+        candidates = sorted(archives_of(release), key=score, reverse=True)
+        if candidates and score(candidates[0]) >= minimum:
+            data = release
+            ranked = candidates
+            break
+    if ranked:
         break
 
 if not ranked:
@@ -71,8 +77,8 @@ tag_found="$(sed -n '1p' "$work/asset.txt")"
 name="$(sed -n '2p' "$work/asset.txt")"
 url="$(sed -n '3p' "$work/asset.txt")"
 
-echo "OpenOrbis release $tag_found, asset $name"
-curl -fsSL "${auth[@]}" -L "$url" -o "$work/$name"
+echo "OpenOrbis release $tag_found, asset $name, $url"
+curl -fsSL --retry 3 -L "$url" -o "$work/$name"
 
 mkdir -p "$work/extract"
 case "$name" in

@@ -10,6 +10,7 @@ class PlatformUtil
 		#elseif ios 'ios'
 		#elseif html5 'html5'
 		#elseif vita 'psvita'
+		#elseif PS4_BUILD 'ps4'
 		#elseif CONSOLE_BUILD 'console'
 		#else 'unknown'
 		#end;
@@ -22,6 +23,7 @@ class PlatformUtil
 	public static inline var isMobile:Bool = #if mobile true #else false #end;
 	public static inline var isWeb:Bool = #if html5 true #else false #end;
 	public static inline var isVita:Bool = #if vita true #else false #end;
+	public static inline var isPS4:Bool = #if PS4_BUILD true #else false #end;
 
 	public static inline var usesTouchControls:Bool = #if (mobile || vita) true #else false #end;
 
@@ -38,10 +40,10 @@ class PlatformUtil
 
 	public static inline var hasKeyboard:Bool = #if (mobile || CONSOLE_BUILD || vita) false #else true #end;
 
-	public static inline var DATA_DIR:String = #if SWITCH_BUILD 'sdmc:/switch/Sonic3-FNF-Port' #else '.' #end;
+	public static inline var DATA_DIR:String = #if SWITCH_BUILD 'sdmc:/switch/Sonic3-FNF-Port' #elseif PS4_BUILD '/data/Sonic3-FNF-Port' #else '.' #end;
 
 	static inline function hasDevice(path:String):Bool
-		return path.indexOf(':/') > 0;
+		return path.indexOf(':/') > 0 #if PS4_BUILD || StringTools.startsWith(path, '/') #end;
 
 	static function stripDotSlash(path:String):String
 	{
@@ -50,7 +52,9 @@ class PlatformUtil
 		return path;
 	}
 
-	#if SWITCH_BUILD
+	#if (SWITCH_BUILD || PS4_BUILD)
+	static inline var ASSET_ROOT:String = #if PS4_BUILD '/app0/' #else 'romfs:/' #end;
+
 	static final SD_FOLDERS:Array<String> = ['mods', 'saves', 'crash', 'shaderCrashes'];
 
 	static final SD_FILES:Array<String> = ['modsList.txt', 'asset_problems.txt'];
@@ -70,13 +74,13 @@ class PlatformUtil
 
 	public static function toFileSystemPath(path:String):String
 	{
-		#if SWITCH_BUILD
+		#if (SWITCH_BUILD || PS4_BUILD)
 		if (path == null || path == '' || hasDevice(path))
 			return path;
 		path = stripDotSlash(path);
 		if (isSdPath(path))
 			return DATA_DIR + '/' + path;
-		return 'romfs:/' + path;
+		return ASSET_ROOT + path;
 		#else
 		return path;
 		#end
@@ -84,7 +88,7 @@ class PlatformUtil
 
 	public static function toWritablePath(path:String):String
 	{
-		#if SWITCH_BUILD
+		#if (SWITCH_BUILD || PS4_BUILD)
 		if (path == null || path == '' || hasDevice(path))
 			return path;
 		return DATA_DIR + '/' + stripDotSlash(path);
@@ -102,7 +106,7 @@ class PlatformUtil
 			return lime.system.System.applicationStorageDirectory;
 			#elseif ios
 			return lime.system.System.documentsDirectory;
-			#elseif SWITCH_BUILD
+			#elseif (SWITCH_BUILD || PS4_BUILD)
 			return DATA_DIR + '/';
 			#else
 			return haxe.io.Path.addTrailingSlash(Sys.getCwd());

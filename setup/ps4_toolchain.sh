@@ -9,21 +9,28 @@ dest="$(cd "$dest" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-if [ "$tag" = "latest" ]; then
-	api="https://api.github.com/repos/$repo/releases?per_page=15"
-else
-	api="https://api.github.com/repos/$repo/releases/tags/$tag"
-fi
-
 auth=()
 if [ -n "${GITHUB_TOKEN:-}" ]; then
 	auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
 fi
 
-curl -fsSL --retry 3 "${auth[@]}" -H "Accept: application/vnd.github+json" "$api" -o "$work/release.json" || {
-	echo "::error::could not read $api" >&2
-	exit 1
-}
+list_api="https://api.github.com/repos/$repo/releases?per_page=15"
+fetched=0
+
+if [ "$tag" != "latest" ]; then
+	if curl -fsSL --retry 2 "${auth[@]}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/tags/$tag" -o "$work/release.json"; then
+		fetched=1
+	else
+		echo "::warning::release '$tag' does not exist in $repo, using the newest release with a Linux archive instead"
+	fi
+fi
+
+if [ "$fetched" = "0" ]; then
+	curl -fsSL --retry 3 "${auth[@]}" -H "Accept: application/vnd.github+json" "$list_api" -o "$work/release.json" || {
+		echo "::error::could not read $list_api" >&2
+		exit 1
+	}
+fi
 
 python3 - "$work/release.json" > "$work/asset.txt" <<'PY'
 import json, sys

@@ -10,7 +10,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 if [ "$tag" = "latest" ]; then
-	api="https://api.github.com/repos/$repo/releases/latest"
+	api="https://api.github.com/repos/$repo/releases?per_page=15"
 else
 	api="https://api.github.com/repos/$repo/releases/tags/$tag"
 fi
@@ -26,8 +26,10 @@ python3 - "$work/release.json" > "$work/asset.txt" <<'PY'
 import json, sys
 
 data = json.load(open(sys.argv[1]))
-assets = data.get("assets", [])
-archives = [a for a in assets if a["name"].lower().endswith((".tar.gz", ".tgz", ".zip", ".tar.xz"))]
+releases = data if isinstance(data, list) else [data]
+
+def archives_of(release):
+    return [a for a in release.get("assets", []) if a["name"].lower().endswith((".tar.gz", ".tgz", ".zip", ".tar.xz"))]
 
 def score(a):
     n = a["name"].lower()
@@ -42,12 +44,21 @@ def score(a):
         s -= 50
     return s
 
-ranked = sorted(archives, key=score, reverse=True)
+data = None
+ranked = []
+for release in releases:
+    if release.get("draft"):
+        continue
+    candidates = sorted(archives_of(release), key=score, reverse=True)
+    if candidates and score(candidates[0]) >= 0:
+        data = release
+        ranked = candidates
+        break
 
-if not ranked or score(ranked[0]) < 0:
-    sys.stderr.write("no Linux archive found in release " + str(data.get("tag_name")) + "\n")
-    for a in assets:
-        sys.stderr.write("  asset: " + a["name"] + "\n")
+if not ranked:
+    sys.stderr.write("no release with a Linux archive found\n")
+    for release in releases:
+        sys.stderr.write("  " + str(release.get("tag_name")) + ": " + ", ".join(a["name"] for a in release.get("assets", [])) + "\n")
     sys.exit(1)
 
 best = ranked[0]

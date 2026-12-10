@@ -5,18 +5,21 @@
     <set name="APP_ID" value="0x0100f6c013bbc000" />
     <set name="SWF_VERSION" value="11.8" />
 
-    <define name="CONSOLE_BUILD" if="switch" />
+    <define name="CONSOLE_BUILD" if="switch || ps4" />
     <define name="TOUCH_CONTROLS" if="android || ios" />
-    <define name="PC_OPTIONS" if="desktop" unless="switch" />
+    <define name="PC_OPTIONS" if="desktop" unless="switch || ps4" />
     <define name="SWITCH_BUILD" if="switch" />
+    <define name="PS4_BUILD" if="ps4" />
+    <set name="PS4_TITLE_ID" value="SNFP30001" if="ps4" />
+    <set name="PS4_CONTENT_ID" value="IV0000-SNFP30001_00-SONIC3FNFPORT000" if="ps4" />
 
     <section unless="NO_GENS">
         <define name="GENS_FRONTEND" if="desktop" unless="switch" />
     </section>
 
-    <define name="MODS_ALLOWED" if="desktop || android || switch" />
-    <define name="HSCRIPT_ALLOWED" if="desktop || mobile || switch" />
-    <define name="LUA_ALLOWED" if="desktop || mobile || switch" unless="ios" />
+    <define name="MODS_ALLOWED" if="desktop || android || switch || ps4" />
+    <define name="HSCRIPT_ALLOWED" if="desktop || mobile || switch || ps4" />
+    <define name="LUA_ALLOWED" if="desktop || mobile || switch || ps4" unless="ios" />
     <define name="ACHIEVEMENTS_ALLOWED" />
     <define name="TRANSLATIONS_ALLOWED" />
     <define name="DISCORD_ALLOWED" if="desktop" unless="switch" />
@@ -25,7 +28,7 @@
     <define name="SHOW_LOADING_SCREEN" />
     <define name="PSYCH_WATERMARKS" />
     <section unless="switch">
-        <define name="CRASH_HANDLER" if="release" unless="html5" />
+        <define name="CRASH_HANDLER" if="release" unless="html5 || ps4" />
     </section>
     <define name="CHECK_FOR_UPDATES" if="desktop officialBuild" />
     <haxedef name="LINC_LUA_RELATIVE_DYNAMIC_LIB" if="LUA_ALLOWED" />
@@ -46,6 +49,15 @@
         <config:switch libs="lua5.1" if="LUA_ALLOWED" />
     </section>
 
+    <section if="ps4">
+        <haxedef name="lime-opengl" />
+        <haxedef name="lime-cairo" value="false" />
+        <set name="LIME_CAIRO" value="0" />
+        <set name="LIME_OPENGL" value="1" />
+        <haxedef name="HXCPP_M64" />
+        <config:ps4 libs="lua5.1" if="LUA_ALLOWED" />
+    </section>
+
     <ios deployment="12.0" binaries="arm64" devices="universal" if="ios" />
 
     <classpath name="source" />
@@ -57,6 +69,7 @@
     <window if="GENS_FRONTEND" height="690" />
     <window if="mobile" orientation="landscape" fullscreen="true" width="0" height="0" resizable="false" />
     <window if="switch" orientation="landscape" fullscreen="true" width="0" height="0" resizable="false" hardware="true" vsync="true" antialiasing="0" />
+    <window if="ps4" orientation="landscape" fullscreen="true" width="1920" height="1080" resizable="false" hardware="true" vsync="true" antialiasing="0" />
 
     <android permission="android.permission.INTERNET" if="android" />
     <android permission="android.permission.VIBRATE" if="android" />
@@ -120,11 +133,11 @@
     <haxelib name="hxdiscord_rpc" version="1.2.4" if="DISCORD_ALLOWED" />
     <haxelib name="flxanimate" />
     <section unless="switch">
-        <haxelib name="hxcpp-debug-server" if="debug" unless="html5" />
+        <haxelib name="hxcpp-debug-server" if="debug" unless="html5 || ps4" />
     </section>
 
     <haxedef name="DISCORD_DISABLE_IO_THREAD" if="DISCORD_ALLOWED" />
-    <haxedef name="NO_PRECOMPILED_HEADERS" if="linux || switch" />
+    <haxedef name="NO_PRECOMPILED_HEADERS" if="linux || switch || ps4" />
     <haxedef name="HXC_LIBVLC_LOGGING" if="VIDEOS_ALLOWED debug" />
     <haxedef name="HXVLC_NO_SHARE_DIRECTORY" if="VIDEOS_ALLOWED" />
     <haxedef name="x86_BUILD" if="32bits" />
@@ -140,14 +153,20 @@
         <haxedef name="HXCPP_STACK_LINE" />
         <haxedef name="HXCPP_STACK_TRACE" />
     </section>
+    <section if="ps4 debug">
+        <haxedef name="HXCPP_CHECK_POINTER" />
+        <haxedef name="HXCPP_STACK_LINE" />
+        <haxedef name="HXCPP_STACK_TRACE" />
+    </section>
     <haxedef name="no-deprecation-warnings" />
     <haxedef name="message.reporting" value="pretty" />
     <haxedef name="hscriptPos" if="HSCRIPT_ALLOWED" />
 
     <assets path="art/icons/iconOG.png" rename="icon.png" if="linux || mac" />
-    <icon path="art/icons/icon16.png" size="16" unless="switch" />
-    <icon path="art/icons/icon32.png" size="32" unless="switch" />
-    <icon path="art/icons/icon64.png" size="64" unless="switch" />
-    <icon path="art/icons/iconOG.png" unless="switch" />
+    <icon path="art/icons/icon16.png" size="16" unless="switch || ps4" />
+    <icon path="art/icons/icon32.png" size="32" unless="switch || ps4" />
+    <icon path="art/icons/icon64.png" size="64" unless="switch || ps4" />
+    <icon path="art/icons/iconOG.png" unless="switch || ps4" />
     <icon path="art/icons/iconOG.png" size="256" if="switch" />
+    <icon path="art/icons/iconOG.png" size="256" if="ps4" />
 </project>

@@ -16,6 +16,8 @@
 #define BUFFERS 2
 #define ALIGN 0x200000
 #define FRAME_STRIDE 0x800000
+#define VIDEO_BUS_MAIN 0
+#define VIDEO_PIXEL_FORMAT 0x80000000u
 
 static int video = -1;
 static int pad = -1;
@@ -33,7 +35,7 @@ static uint32_t pack(int r, int g, int b)
 
 static int initVideo(void)
 {
-    video = sceVideoOutOpen(ORBIS_USER_SERVICE_USER_ID_SYSTEM, ORBIS_VIDEO_OUT_BUS_TYPE_MAIN, 0, NULL);
+    video = sceVideoOutOpen(ORBIS_USER_SERVICE_USER_ID_SYSTEM, VIDEO_BUS_MAIN, 0, NULL);
     if (video < 0) return -1;
     size_t total = (size_t)FRAME_STRIDE * BUFFERS;
     off_t phys = 0;
@@ -47,7 +49,7 @@ static int initVideo(void)
         memset(frames[i], 0, (size_t)WIDTH * HEIGHT * 4);
     }
     OrbisVideoOutBufferAttribute attr;
-    sceVideoOutSetBufferAttribute(&attr, ORBIS_VIDEO_OUT_PIXEL_FORMAT_B8_G8_R8_A8_SRGB, ORBIS_VIDEO_OUT_TILING_MODE_LINEAR, ORBIS_VIDEO_OUT_ASPECT_RATIO_16_9, WIDTH, HEIGHT, WIDTH);
+    sceVideoOutSetBufferAttribute(&attr, VIDEO_PIXEL_FORMAT, ORBIS_VIDEO_OUT_TILING_MODE_LINEAR, ORBIS_VIDEO_OUT_ASPECT_RATIO_16_9, WIDTH, HEIGHT, WIDTH);
     if (sceVideoOutRegisterBuffers(video, 0, addrs, BUFFERS, &attr) < 0) return -4;
     sceVideoOutSetFlipRate(video, 0);
     return 0;
@@ -55,7 +57,7 @@ static int initVideo(void)
 
 static void present(void)
 {
-    sceVideoOutSubmitFlip(video, current, ORBIS_VIDEO_OUT_FLIP_MODE_VSYNC, 0);
+    sceVideoOutSubmitFlip(video, current, ORBIS_VIDEO_OUT_FLIP_VSYNC, 0);
     current = (current + 1) % BUFFERS;
     while (sceVideoOutIsFlipPending(video) > 0) sceKernelUsleep(200);
 }

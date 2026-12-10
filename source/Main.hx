@@ -91,6 +91,9 @@ class Main extends Sprite
         #if SWITCH_BUILD
         backend.SwitchHeap.init();
         #end
+        #if PS4_BUILD
+        backend.orbis.PS4Runtime.init();
+        #end
         if (instance != null) return;
         instance = this;
         startupTime = Timer.stamp();
@@ -222,7 +225,7 @@ class Main extends Sprite
     {
         #if sys
         var folder:String;
-        #if SWITCH_BUILD
+        #if (SWITCH_BUILD || PS4_BUILD)
         folder = Path.join([backend.PlatformUtil.getWritableDir(), 'saves']);
         #elseif mobile
         folder = Path.join([System.applicationStorageDirectory, 'sonic3-progress']);

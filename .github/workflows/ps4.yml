@@ -1,0 +1,250 @@
+name: Build PS4
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: Build type
+        type: choice
+        default: release
+        options:
+          - release
+          - debug
+      toolchain_tag:
+        description: OpenOrbis release tag (empty = latest)
+        type: string
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ps4-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HAXE_VERSION: 4.3.4
+  APP_NAME: Sonic3-FNF-Port
+  BUILD_TYPE: ${{ inputs.build_type || 'release' }}
+  OO_TAG: ${{ inputs.toolchain_tag || 'latest' }}
+  DOTNET_ROLL_FORWARD: Major
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  toolchain:
+    name: Toolchain and pipeline smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm zip unzip curl python3
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install OpenOrbis toolchain
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash setup/ps4_toolchain.sh "$RUNNER_TEMP/openorbis"
+
+      - name: Check project
+        run: bash setup/ps4_check.sh
+
+      - name: Cross-compile and sign a test eboot
+        run: bash setup/ps4_smoke.sh export/ps4-smoke
+
+      - name: Build Lua for PS4
+        run: bash setup/ps4_lua.sh export/ps4-deps
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### PS4 toolchain"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| OpenOrbis | ${OO_PS4_TOOLCHAIN_TAG:-n/a} |"
+            echo "| Smoke eboot | $(ls export/ps4-smoke/eboot.bin > /dev/null 2>&1 && echo ok || echo failed) |"
+            echo "| liblua5.1.a | $(ls export/ps4-deps/lib/liblua5.1.a > /dev/null 2>&1 && echo ok || echo failed) |"
+            echo "| Game build | ${{ vars.LIME_ORBIS_REPO != '' && 'enabled' || 'skipped, set the LIME_ORBIS_REPO repository variable' }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload smoke test
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps4-smoke
+          path: |
+            export/ps4-smoke/eboot.bin
+            export/ps4-deps/lib/liblua5.1.a
+          if-no-files-found: error
+          retention-days: 7
+
+  build-ps4:
+    name: Build PS4 (.pkg)
+    needs: toolchain
+    if: ${{ vars.LIME_ORBIS_REPO != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget git zip unzip neko libgc-dev clang lld llvm curl python3 \
+            libgl1-mesa-dev libglu1-mesa-dev libasound2-dev libx11-dev libxext-dev libxi-dev \
+            libxrandr-dev libxinerama-dev libpulse-dev libmbedtls-dev libpng-dev libturbojpeg-dev \
+            libuv1-dev libvorbis-dev libvulkan-dev
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install OpenOrbis toolchain
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash setup/ps4_toolchain.sh "$RUNNER_TEMP/openorbis"
+
+      - name: Check project
+        run: bash setup/ps4_check.sh
+
+      - name: Build Lua for PS4
+        run: bash setup/ps4_lua.sh export/ps4-deps
+
+      - name: Install Haxe
+        run: |
+          set -euo pipefail
+          wget -q "https://github.com/HaxeFoundation/haxe/releases/download/${HAXE_VERSION}/haxe-${HAXE_VERSION}-linux64.tar.gz"
+          mkdir haxe_temp
+          tar -xf "haxe-${HAXE_VERSION}-linux64.tar.gz" -C haxe_temp
+          sudo cp -r haxe_temp/haxe_*/* /usr/local/bin/
+          mkdir -p ~/haxelib
+          haxelib --always --quiet setup ~/haxelib
+          haxe --version
+
+      - name: Install Haxe libraries
+        env:
+          LIME_ORBIS_REPO: ${{ vars.LIME_ORBIS_REPO }}
+          LIME_ORBIS_REF: ${{ vars.LIME_ORBIS_REF }}
+          HXCPP_ORBIS_REPO: ${{ vars.HXCPP_ORBIS_REPO }}
+          HXCPP_ORBIS_REF: ${{ vars.HXCPP_ORBIS_REF }}
+        run: |
+          set -euo pipefail
+          haxelib --always --quiet install flixel 5.6.1
+          haxelib --always --quiet install flixel-addons 3.2.2
+          haxelib --always --quiet install flixel-tools 1.5.1
+          haxelib --always --quiet install hscript-iris 1.1.3
+          haxelib --always --quiet install tjson 1.4.0
+          haxelib --always --quiet install openfl 9.3.3
+          haxelib --always --quiet install format
+          haxelib --always --quiet install hxp
+          haxelib --always --quiet git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e
+          haxelib --always --quiet git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
+          haxelib --always --quiet git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90
+          haxelib --always --quiet git grig.audio https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666
+
+          if [ -n "$HXCPP_ORBIS_REPO" ]; then
+            haxelib --always --quiet git hxcpp "$HXCPP_ORBIS_REPO" ${HXCPP_ORBIS_REF:+"$HXCPP_ORBIS_REF"}
+          else
+            haxelib --always --quiet install hxcpp
+          fi
+          (cd "$(haxelib path hxcpp | head -n1)/tools/hxcpp" && haxe compile.hxml)
+
+          haxelib --always --quiet git lime "$LIME_ORBIS_REPO" ${LIME_ORBIS_REF:+"$LIME_ORBIS_REF"}
+          haxelib list
+
+      - name: Build Lime for PS4
+        run: haxelib run lime rebuild ps4
+
+      - name: Compile for PS4
+        run: |
+          set -euo pipefail
+          flag="-release"
+          [ "$BUILD_TYPE" = "debug" ] && flag="-debug"
+          haxelib run lime build project.xml ps4 "$flag"
+
+      - name: Package
+        id: package
+        run: |
+          set -euo pipefail
+          bin="export/$BUILD_TYPE/ps4/bin"
+          if [ ! -d "$bin" ]; then
+            echo "::error::$bin was not produced"
+            find export -maxdepth 4 | head -50 || true
+            exit 1
+          fi
+          mkdir -p dist
+          bash setup/ps4_package.sh "$bin" "$APP_NAME" dist
+          (cd dist && sha256sum *.pkg *.zip > SHA256SUMS.txt)
+          echo "size=$(du -h dist/*.pkg | cut -f1 | sed -n '1p')" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### PS4 (.pkg)"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Type | $BUILD_TYPE |"
+            echo "| OpenOrbis | ${OO_PS4_TOOLCHAIN_TAG:-n/a} |"
+            echo "| Lime | ${{ vars.LIME_ORBIS_REPO }}@${{ vars.LIME_ORBIS_REF || 'default' }} |"
+            echo "| Size | ${{ steps.package.outputs.size || 'n/a' }} |"
+            echo ""
+            echo "Console: PS4 com exploit e payload loader. Instale o .pkg e copie os mods para \`/data/Sonic3-FNF-Port/mods\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-ps4
+          path: dist/*
+          if-no-files-found: error
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 90 || 14 }}
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-ps4
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-ps4
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

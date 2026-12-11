@@ -11,6 +11,10 @@ import flixel.input.gamepad.FlxGamepadInputID;
 
 import haxe.Timer;
 
+import lime.ui.Gamepad as LimeGamepad;
+
+import openfl.events.KeyboardEvent;
+
 import states.DataSelectState;
 import states.PlayState;
 #end
@@ -21,8 +25,13 @@ class SwitchInput
 	public static var attached(default, null):Bool = false;
 	public static var defaultsInstalled(default, null):Bool = false;
 	public static var mirrorStates:Array<Class<Dynamic>> = [DataSelectState];
+	public static var keyEvents(default, null):Int = 0;
+	public static var lastKey(default, null):Int = -1;
+	public static var inputSeen(default, null):Bool = false;
+	public static var silentSeconds(default, null):Float = 0;
 
 	static inline var PAD_REFRESH_TICKS:Int = 30;
+	static inline var MISMATCH_TICKS:Int = 180;
 
 	static final REPEAT_ACTIONS:Array<String> = ['ui_up', 'ui_down', 'ui_left', 'ui_right'];
 
@@ -60,6 +69,9 @@ class SwitchInput
 	static var padLossPending:Bool = false;
 	static var padLossAt:Float = 0;
 	static var tick:Int = 0;
+	static var stickNow:Array<Bool> = [false, false, false, false];
+	static var stickPrev:Array<Bool> = [false, false, false, false];
+	static var mismatchLogged:Bool = false;
 
 	public static function attach():Void
 	{
@@ -73,11 +85,25 @@ class SwitchInput
 		FlxG.signals.preUpdate.add(update);
 		FlxG.gamepads.deviceConnected.add(onConnected);
 		FlxG.gamepads.deviceDisconnected.add(onDisconnected);
-		SwitchLog.breadcrumb('input attached, pads ' + FlxG.gamepads.numActiveGamepads + ', ' + describePad());
+		if (FlxG.stage != null)
+			FlxG.stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown);
+		SwitchLog.breadcrumb('input attached, pads ' + FlxG.gamepads.numActiveGamepads + ', lime pads ' + limePads() + ', ' + describePad());
 	}
 
 	public static function describePad():String
 		return 'pad "' + SwitchPads.padName + '" single ' + SwitchPads.single + ' pro ' + SwitchPads.pro;
+
+	public static function limePads():Int
+	{
+		var count:Int = 0;
+		try
+		{
+			for (_ in LimeGamepad.devices)
+				count++;
+		}
+		catch (e:Dynamic) {}
+		return count;
+	}
 
 	public static function translate(id:FlxGamepadInputID):FlxGamepadInputID
 	{
@@ -98,6 +124,9 @@ class SwitchInput
 	public static function check(key:FlxGamepadInputID, state:Int):Bool
 	{
 		var id:FlxGamepadInputID = translate(key);
+		var stick:Int = stickIndex(id);
+		if (stick >= 0 && stickTest(stick, state))
+			return true;
 		if (test(id, state))
 			return true;
 		if (id == FlxGamepadInputID.LEFT_TRIGGER)
@@ -136,6 +165,98 @@ class SwitchInput
 			case 1: FlxG.gamepads.anyJustPressed(id);
 			default: FlxG.gamepads.anyJustReleased(id);
 		};
+	}
+
+	static function stickIndex(id:FlxGamepadInputID):Int
+	{
+		if (id == FlxGamepadInputID.LEFT_STICK_DIGITAL_UP)
+			return 0;
+		if (id == FlxGamepadInputID.LEFT_STICK_DIGITAL_DOWN)
+			return 1;
+		if (id == FlxGamepadInputID.LEFT_STICK_DIGITAL_LEFT)
+			return 2;
+		if (id == FlxGamepadInputID.LEFT_STICK_DIGITAL_RIGHT)
+			return 3;
+		return -1;
+	}
+
+	static function stickTest(index:Int, state:Int):Bool
+	{
+		var now:Bool = stickNow[index];
+		var before:Bool = stickPrev[index];
+		return switch (state)
+		{
+			case 0: now;
+			case 1: now && !before;
+			default: !now && before;
+		};
+	}
+
+	static function pollSticks():Void
+	{
+		for (i in 0...4)
+			stickPrev[i] = stickNow[i];
+
+		var x:Float = 0;
+		var y:Float = 0;
+
+		if (FlxG.gamepads != null)
+		{
+			var pads:Array<FlxGamepad> = [FlxG.gamepads.firstActive, FlxG.gamepads.lastActive];
+			for (pad in pads)
+			{
+				if (pad == null || pad.analog == null)
+					continue;
+				var px:Float = pad.analog.value.LEFT_STICK_X;
+				var py:Float = pad.analog.value.LEFT_STICK_Y;
+				if (Math.abs(px) > Math.abs(x))
+					x = px;
+				if (Math.abs(py) > Math.abs(y))
+					y = py;
+			}
+		}
+
+		var limit:Float = SwitchConfig.data.stickDeadzone;
+		stickNow[0] = y < -limit;
+		stickNow[1] = y > limit;
+		stickNow[2] = x < -limit;
+		stickNow[3] = x > limit;
+	}
+
+	static function padInput():Bool
+	{
+		if (FlxG.gamepads == null || FlxG.gamepads.numActiveGamepads < 1)
+			return false;
+		if (stickNow[0] || stickNow[1] || stickNow[2] || stickNow[3])
+			return true;
+		return FlxG.gamepads.anyPressed(FlxGamepadInputID.ANY);
+	}
+
+	static function trackActivity():Void
+	{
+		if (inputSeen)
+			return;
+
+		if (keyEvents > 0 || padInput())
+		{
+			inputSeen = true;
+			SwitchLog.info('first input detected, keys ' + keyEvents + ', pads ' + connectedPads() + ', lime pads ' + limePads());
+			return;
+		}
+
+		silentSeconds += FlxG.elapsed;
+
+		if (!mismatchLogged && tick > MISMATCH_TICKS && connectedPads() == 0 && limePads() > 0)
+		{
+			mismatchLogged = true;
+			SwitchLog.warn('lime reports ' + limePads() + ' pads but flixel has none');
+		}
+	}
+
+	static function onKeyDown(e:KeyboardEvent):Void
+	{
+		keyEvents++;
+		lastKey = Std.int(e.keyCode);
 	}
 
 	static function sameKeys(a:Array<FlxGamepadInputID>, b:Array<FlxGamepadInputID>):Bool
@@ -188,7 +309,7 @@ class SwitchInput
 		tune(pad);
 		padLossPending = false;
 		SwitchPads.refresh();
-		SwitchLog.info('controller connected, active pads ' + FlxG.gamepads.numActiveGamepads + ', ' + describePad());
+		SwitchLog.info('controller connected, active pads ' + FlxG.gamepads.numActiveGamepads + ', lime pads ' + limePads() + ', ' + describePad());
 	}
 
 	static function onDisconnected(pad:FlxGamepad):Void
@@ -211,6 +332,8 @@ class SwitchInput
 		if (tick % PAD_REFRESH_TICKS == 0)
 			SwitchPads.refresh();
 
+		pollSticks();
+		trackActivity();
 		SwitchInputDebug.update();
 		updatePulses(controls, now);
 		mirrorMobile(controls);

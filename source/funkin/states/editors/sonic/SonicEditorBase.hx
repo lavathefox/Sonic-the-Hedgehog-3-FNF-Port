@@ -181,6 +181,7 @@ class SonicEditorBase extends MusicBeatState implements PsychUIEventHandler.Psyc
 
 	override function create()
 	{
+		initPsychCamera();
 		setup();
 		if (entries.length < 1) entries = defaultEntries();
 

@@ -15,14 +15,6 @@ on:
         type: string
         default: latest
   push:
-    branches:
-      - organize
-    paths:
-      - 'source/**'
-      - 'setup/switch*'
-      - 'setup/switch/**'
-      - 'project.xml'
-      - '.github/workflows/switch.yml'
     tags:
       - 'v*'
 
@@ -38,8 +30,6 @@ env:
   LIME_NX_REF: lime-9778682
   APP_NAME: Sonic3-FNF-Port
   BUILD_TYPE: ${{ inputs.build_type || 'release' }}
-  HXCPP_COMPILE_CACHE: ${{ github.workspace }}/.hxcpp_cache
-  HXCPP_CACHE_MB: 4000
 
 jobs:
   build-switch:
@@ -69,17 +59,6 @@ jobs:
 
       - name: Check input layer
         run: bash setup/switch_input_check.sh
-
-      - name: Restore compile cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            .hxcpp_cache
-            /opt/devkitpro/pacman/var/cache/pacman/pkg
-          key: switch-${{ env.BUILD_TYPE }}-${{ env.LIME_NX_REF }}-${{ hashFiles('project.xml', '.github/workflows/switch.yml', 'source/**/*.hx') }}
-          restore-keys: |
-            switch-${{ env.BUILD_TYPE }}-${{ env.LIME_NX_REF }}-
-            switch-${{ env.BUILD_TYPE }}-
 
       - name: Install Haxe
         run: |
@@ -132,11 +111,29 @@ jobs:
         run: haxelib run lime rebuild switch
 
       - name: Compile for Switch
+        timeout-minutes: 100
         run: |
-          set -euo pipefail
+          set -uo pipefail
           flag="-release"
           [ "$BUILD_TYPE" = "debug" ] && flag="-debug"
-          haxelib run lime build project.xml switch "$flag" 2>&1 | tee compile.log
+          export HXCPP_COMPILE_THREADS="$(nproc)"
+          echo "cpus: $(nproc)"
+          free -m | sed -n '1,2p'
+          start=$(date +%s)
+          (
+            while true; do
+              sleep 120
+              echo "::group::heartbeat $(( ($(date +%s) - start) / 60 )) min"
+              uptime
+              free -m | sed -n '1,2p'
+              echo "cpp files: $(find export -name '*.cpp' 2>/dev/null | wc -l)   objects: $(find export -name '*.o' 2>/dev/null | wc -l)"
+              ps -eo pid,etimes,pcpu,pmem,args --sort=-pcpu | sed -n '1,8p' | cut -c1-180
+              echo "::endgroup::"
+            done
+          ) &
+          beat=$!
+          trap 'kill $beat 2>/dev/null || true' EXIT
+          haxelib run lime build project.xml switch "$flag"
 
       - name: Verify and package
         id: package
@@ -177,15 +174,6 @@ jobs:
             echo "Controls: Configure > Controls > Player 1 > Connected, Pro Controller, Device Keyboard, map every button."
             echo "Input overlay: hold L + R and press MINUS."
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload compile log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.APP_NAME }}-switch-compile-log
-          path: compile.log
-          if-no-files-found: ignore
-          retention-days: 7
 
       - name: Upload build
         uses: actions/upload-artifact@v4

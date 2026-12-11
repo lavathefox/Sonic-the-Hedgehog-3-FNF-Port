@@ -75,7 +75,7 @@ class SwitchInputDebug
 			field.mouseEnabled = false;
 			field.multiline = true;
 			field.width = 560;
-			field.height = 230;
+			field.height = 250;
 			field.x = 8;
 			field.y = 8;
 		}
@@ -91,6 +91,16 @@ class SwitchInputDebug
 		if (field != null && field.parent != null)
 			field.parent.removeChild(field);
 		visible = false;
+	}
+
+	static function isDown(pad:FlxGamepad, id:FlxGamepadInputID):Bool
+	{
+		var down:Bool = pad.anyPressed([id]);
+		if (!down && id == FlxGamepadInputID.LEFT_TRIGGER)
+			down = pad.anyPressed([FlxGamepadInputID.LEFT_TRIGGER_BUTTON]);
+		if (!down && id == FlxGamepadInputID.RIGHT_TRIGGER)
+			down = pad.anyPressed([FlxGamepadInputID.RIGHT_TRIGGER_BUTTON]);
+		return down;
 	}
 
 	static function describe():String
@@ -112,19 +122,12 @@ class SwitchInputDebug
 
 		lines.push('stick: ' + round(pad.analog.value.LEFT_STICK_X) + ', ' + round(pad.analog.value.LEFT_STICK_Y));
 		lines.push('right stick: ' + round(pad.analog.value.RIGHT_STICK_X) + ', ' + round(pad.analog.value.RIGHT_STICK_Y));
+		lines.push('triggers: ' + round(pad.analog.value.LEFT_TRIGGER) + ', ' + round(pad.analog.value.RIGHT_TRIGGER));
 
 		var held:Array<String> = [];
 		for (button in BUTTONS)
-		{
-			var down:Bool = false;
-			try
-			{
-				down = pad.pressed(button.id);
-			}
-			catch (e:Dynamic) {}
-			if (down)
+			if (isDown(pad, button.id))
 				held.push(button.label);
-		}
 		lines.push('pressed: ' + (held.length > 0 ? held.join(' ') : '-'));
 		lines.push('close: L + R + MINUS');
 

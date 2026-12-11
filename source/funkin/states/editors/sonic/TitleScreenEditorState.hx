@@ -106,6 +106,11 @@ class TitleScreenEditorState extends SonicEditorBase
 	var bounceTimer:Float = 0;
 	var bounceSteps:Int = 0;
 
+	var settleStage:Int = 0;
+	var settleFrame:Int = 0;
+
+	var introSound:flixel.sound.FlxSound;
+
 	override function setup()
 	{
 		editorName = 'Title Screen Editor';
@@ -118,6 +123,9 @@ class TitleScreenEditorState extends SonicEditorBase
 			fInt('logoStartY', 'Logo Start Y', 260, -640, 640),
 			fInt('logoApexY', 'Logo Apex Y', -27, -640, 640),
 			fInt('logoRestY', 'Logo Rest Y', -3, -640, 640),
+			fInt('logoUnfinalY', 'Logo Unfinal Y', -3, -640, 640),
+			fInt('logoFinalY', 'Logo Final Y', -3, -640, 640),
+			fInt('logoSettleFrames', 'Logo Settle Frames', 8, 1, 240),
 			fInt('logoRiseFrames', 'Logo Rise Frames', 23, 2, 240),
 			fFloat('logoGravity', 'Logo Gravity', 0.21875, 0.001, 5, 0.01),
 			fFloat('logoBounce', 'Logo Bounce', 0.45, 0, 0.95, 0.05),
@@ -145,7 +153,8 @@ class TitleScreenEditorState extends SonicEditorBase
 			{label: 'Undo', cb: undo},
 			{label: 'Redo', cb: redo},
 			{label: 'Center', cb: function() centerSelected(false)},
-			{label: 'Defaults', cb: resetSelected}
+			{label: 'Defaults', cb: resetSelected},
+			{label: 'Logo Y', cb: cycleLogoPoint}
 		];
 		loadGameLayout();
 	}
@@ -167,6 +176,9 @@ class TitleScreenEditorState extends SonicEditorBase
 		try
 		{
 			var root:Dynamic = Json.parse(raw);
+			if (Reflect.hasField(root, 'logoRestY'))
+				for (k in ['logoUnfinalY', 'logoFinalY'])
+					if (!Reflect.hasField(root, k)) Reflect.setField(root, k, Reflect.field(root, 'logoRestY'));
 			for (f in fields)
 				if (!Reflect.hasField(root, f.key)) Reflect.setField(root, f.key, f.def);
 			entries = [root];
@@ -256,9 +268,9 @@ class TitleScreenEditorState extends SonicEditorBase
 		grid.visible = false;
 		put(grid);
 
-		for (i in 0...3)
+		for (i in 0...5)
 		{
-			var g:FlxSprite = block(0, 0, LOGICAL_W, 1, [0xFFFF4060, 0xFF40FF80, 0xFF40D8FF][i], 0.7);
+			var g:FlxSprite = block(0, 0, LOGICAL_W, 1, [0xFFFF4060, 0xFF40FF80, 0xFF40D8FF, 0xFFFF80FF, 0xFFFFA040][i], 0.7);
 			g.visible = false;
 			guides.push(g);
 		}
@@ -273,7 +285,7 @@ class TitleScreenEditorState extends SonicEditorBase
 
 		targets = [
 			{name: 'SONIC', spr: sonic, kx: 'sonicX', ky: 'sonicY'},
-			{name: 'LOGO', spr: logo, kx: 'logoX', ky: 'logoRestY'},
+			{name: 'LOGO', spr: logo, kx: 'logoX', ky: 'logoFinalY'},
 			{name: 'COPYRIGHT', spr: copyright, kx: 'copyrightX', ky: 'copyrightY'},
 			{name: 'ICON', spr: icon, kx: 'iconX', ky: null},
 			{name: '1 PLAYER', spr: player, kx: 'playerX', ky: 'playerY'},
@@ -582,12 +594,41 @@ class TitleScreenEditorState extends SonicEditorBase
 		bounceRising = true;
 		bounceActive = true;
 		dragging = false;
+		settleStage = 0;
+		settleFrame = 0;
+		targets[1].ky = 'logoFinalY';
 		logo.y = Math.round(bounceY);
 		setStatus('Replaying logo bounce');
 	}
 
+	function stepSettle()
+	{
+		var from:Float = num(settleStage == 1 ? 'logoRestY' : 'logoUnfinalY');
+		var to:Float = num(settleStage == 1 ? 'logoUnfinalY' : 'logoFinalY');
+		var total:Int = from == to ? 1 : Std.int(Math.max(1, num('logoSettleFrames')));
+
+		settleFrame++;
+		bounceY = from + (to - from) * Math.min(1, settleFrame / total);
+		logo.y = Math.round(bounceY);
+		if (settleFrame < total) return;
+
+		settleFrame = 0;
+		settleStage++;
+		if (settleStage > 2)
+		{
+			bounceActive = false;
+			refreshPreview();
+		}
+	}
+
 	function stepBounce()
 	{
+		if (settleStage > 0)
+		{
+			stepSettle();
+			return;
+		}
+
 		bounceSteps++;
 		if (bounceSteps > BOUNCE_MAX_STEPS)
 		{
@@ -618,12 +659,7 @@ class TitleScreenEditorState extends SonicEditorBase
 		{
 			bounceY = rest;
 			bounceVel = -bounceVel * num('logoBounce');
-			if (-bounceVel < BOUNCE_MIN_SPEED)
-			{
-				bounceActive = false;
-				refreshPreview();
-				return;
-			}
+			if (-bounceVel < BOUNCE_MIN_SPEED) settleStage = 1;
 		}
 		logo.y = Math.round(bounceY);
 	}
@@ -674,6 +710,10 @@ class TitleScreenEditorState extends SonicEditorBase
 				}
 			}
 		}
+
+		var settle:Int = Std.int(Math.max(1, num('logoSettleFrames')));
+		var unfinal:Float = num('logoUnfinalY');
+		steps += (unfinal == rest ? 1 : settle) + (num('logoFinalY') == unfinal ? 1 : settle);
 
 		var secs:Float = Math.round(steps / 60 * 100) / 100;
 		return steps + 'f / ' + secs + 's\n' + hits + ' hits' + (settled ? '' : ' (no rest)');
@@ -771,7 +811,7 @@ class TitleScreenEditorState extends SonicEditorBase
 	{
 		var ks:Array<String> = [t.kx];
 		if (t.ky != null) ks.push(t.ky);
-		if (t.name == 'LOGO') ks = ks.concat(['logoStartY', 'logoApexY', 'logoRiseFrames', 'logoGravity', 'logoBounce']);
+		if (t.name == 'LOGO') ks = ks.concat(['logoRestY', 'logoUnfinalY', 'logoSettleFrames', 'logoStartY', 'logoApexY', 'logoRiseFrames', 'logoGravity', 'logoBounce']);
 		return ks;
 	}
 
@@ -812,6 +852,16 @@ class TitleScreenEditorState extends SonicEditorBase
 		setStatus(key + ': ' + opts[i]);
 	}
 
+	function cycleLogoPoint()
+	{
+		if (bounceActive || introBusy()) return;
+		var points:Array<String> = ['logoFinalY', 'logoUnfinalY', 'logoRestY'];
+		cur = 1;
+		targets[cur].ky = points[(points.indexOf(targets[cur].ky) + 1) % points.length];
+		refreshPreview();
+		setStatus('Editing ' + targets[cur].ky);
+	}
+
 	function introBusy():Bool
 	{
 		return introPhase > 0 && introPhase < 6;
@@ -849,7 +899,7 @@ class TitleScreenEditorState extends SonicEditorBase
 		blueFade.alpha = 1;
 		blackFade.visible = true;
 		blackFade.alpha = 1;
-		FlxG.sound.play(Paths.sound('segaOpening'));
+		introSound = FlxG.sound.play(Paths.sound('segaOpening'));
 		setStatus('Playing intro (press I to stop)');
 	}
 
@@ -864,6 +914,8 @@ class TitleScreenEditorState extends SonicEditorBase
 		setLayerAlpha(1);
 		sonic.animation.play('finger', true);
 		refreshMenuAnims();
+		if (introSound != null && introSound.playing) introSound.stop();
+		introSound = null;
 		if (FlxG.sound.music != null) FlxG.sound.music.stop();
 		refreshPreview();
 	}
@@ -955,8 +1007,7 @@ class TitleScreenEditorState extends SonicEditorBase
 
 		sonic.setPosition(num('sonicX'), num('sonicY'));
 		logo.x = num('logoX');
-		if (!bounceActive && introPhase == 0) logo.y = num('logoRestY');
-		else if (!bounceActive && introPhase == 6) logo.y = num('logoRestY');
+		if (!bounceActive && (introPhase == 0 || introPhase == 6)) logo.y = num(targets[1].ky);
 		copyright.setPosition(num('copyrightX'), num('copyrightY'));
 		player.setPosition(num('playerX'), num('playerY'));
 		options.setPosition(num('optionsX'), num('optionsY'));
@@ -965,6 +1016,8 @@ class TitleScreenEditorState extends SonicEditorBase
 		guides[0].y = num('logoStartY');
 		guides[1].y = num('logoApexY');
 		guides[2].y = num('logoRestY');
+		guides[3].y = num('logoUnfinalY');
+		guides[4].y = num('logoFinalY');
 		for (g in guides)
 			g.visible = targets[cur].name == 'LOGO';
 
@@ -1021,7 +1074,7 @@ class TitleScreenEditorState extends SonicEditorBase
 			+ 'Drag: move  |  Arrows: nudge (SHIFT x10)  |  TAB / 1-6: select  |  V: hide layer (SHIFT+V: show all)\n'
 			+ 'Wheel: zoom  |  Right drag: pan  |  F: reset view  |  C: center X (SHIFT+C: center Y)  |  BACKSPACE: defaults\n'
 			+ 'R: replay bounce  |  I: play intro  |  M: menu item  |  L: language  |  W: wink  |  G: grid  |  N: snap  |  O: mask\n'
-			+ 'Q / E: time of day  |  , / . : moon phase  |  ALT while dragging: no center snap  |  CTRL+Z / CTRL+Y: undo / redo';
+			+ 'Q / E: time of day  |  , / . : moon phase  |  ALT while dragging: no center snap  |  CTRL+Z / CTRL+Y: undo / redo  |  K: logo point';
 	}
 
 	function updateSide()
@@ -1107,6 +1160,7 @@ class TitleScreenEditorState extends SonicEditorBase
 
 		if (FlxG.keys.justPressed.TAB) selectTarget(cur + (shift ? -1 : 1));
 		if (FlxG.keys.justPressed.R) startBounce();
+		if (FlxG.keys.justPressed.K) cycleLogoPoint();
 		if (FlxG.keys.justPressed.I) toggleIntro();
 		if (FlxG.keys.justPressed.M) toggleMenuSel();
 		if (FlxG.keys.justPressed.L) nextLanguage();

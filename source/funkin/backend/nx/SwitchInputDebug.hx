@@ -14,8 +14,11 @@ class SwitchInputDebug
 	#if SWITCH_BUILD
 	public static var visible(default, null):Bool = false;
 
+	static inline var SILENT_SECONDS:Float = 10;
+
 	static var field:TextField;
 	static var frame:Int = 0;
+	static var manual:Bool = false;
 
 	static final BUTTONS:Array<{id:FlxGamepadInputID, label:String}> = [
 		{id: FlxGamepadInputID.A, label: 'A'},
@@ -38,21 +41,23 @@ class SwitchInputDebug
 
 	public static function update():Void
 	{
-		if (!SwitchConfig.data.inputDebug)
-		{
-			if (visible)
-				hide();
-			return;
-		}
-
 		if (FlxG.gamepads.anyPressed(FlxGamepadInputID.LEFT_SHOULDER)
 			&& FlxG.gamepads.anyPressed(FlxGamepadInputID.RIGHT_SHOULDER)
 			&& FlxG.gamepads.anyJustPressed(FlxGamepadInputID.BACK))
 		{
+			manual = true;
 			if (visible)
 				hide();
 			else
 				show();
+		}
+		else if (!manual)
+		{
+			var want:Bool = SwitchConfig.data.inputDebug || (!SwitchInput.inputSeen && SwitchInput.silentSeconds >= SILENT_SECONDS);
+			if (want && !visible)
+				show();
+			else if (!want && visible)
+				hide();
 		}
 
 		if (!visible)
@@ -75,7 +80,7 @@ class SwitchInputDebug
 			field.mouseEnabled = false;
 			field.multiline = true;
 			field.width = 560;
-			field.height = 250;
+			field.height = 320;
 			field.x = 8;
 			field.y = 8;
 		}
@@ -108,11 +113,18 @@ class SwitchInputDebug
 		var pad:FlxGamepad = FlxG.gamepads.lastActive;
 		var lines:Array<String> = [];
 
-		lines.push('pads: ' + FlxG.gamepads.numActiveGamepads);
+		lines.push('pads: ' + FlxG.gamepads.numActiveGamepads + '   lime pads: ' + SwitchInput.limePads());
 		lines.push('name: ' + SwitchPads.padName);
 		lines.push('single joy-con: ' + SwitchPads.single + '   pro: ' + SwitchPads.pro);
 		lines.push('emulator: ' + SwitchRuntime.likelyEmulator);
 		lines.push('swap face: ' + SwitchConfig.data.swapFaceButtons + '   stick as dpad: ' + SwitchConfig.data.stickAsDpad);
+		lines.push('key events: ' + SwitchInput.keyEvents + '   last key: ' + SwitchInput.lastKey);
+
+		if (!SwitchInput.inputSeen)
+		{
+			lines.push('no input yet. Eden: Controls > Player 1');
+			lines.push('connected, Pro Controller, device Keyboard');
+		}
 
 		if (pad == null)
 		{

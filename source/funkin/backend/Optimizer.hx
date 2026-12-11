@@ -39,6 +39,8 @@ class Optimizer
 	public static var memoryLevel(default, null):Int = 0;
 	public static var fpsLimit(default, null):String = 'DEFAULT';
 	public static var powerCap(default, null):Int = 0;
+	public static var pressure(default, null):Int = 0;
+	public static var stressStep(default, null):Int = 0;
 	public static final stats:FrameStats = new FrameStats(240);
 	public static var level(default, null):Int = BALANCED;
 	public static var initialized(default, null):Bool = false;
@@ -70,6 +72,12 @@ class Optimizer
 	static inline var CALM_FPS:Int = 60;
 	static inline var HOT_FPS:Int = 45;
 	static inline var LOW_BATTERY_PERCENT:Int = 15;
+	static inline var PRESSURE_HOT_SECONDS:Int = 5;
+	static inline var PRESSURE_CALM_SECONDS:Int = 90;
+	static inline var PRESSURE_MAX:Int = 3;
+	static inline var PRESSURE_OVERSHOOT:Float = 1.2;
+
+	static final STRESS_CAPS:Array<Int> = [0, 60, 45, 30];
 
 	static final SOFTWARE_GPU:Array<String> = [
 		'llvmpipe', 'swiftshader', 'software', 'gdi generic', 'microsoft basic', 'softpipe'
@@ -112,6 +120,8 @@ class Optimizer
 	static var cleanCooldown:Float = 0;
 	static var cleanBackoff:Float = MEMORY_CLEAN_COOLDOWN;
 	static var gcBase:Float = 0;
+	static var hotSeconds:Int = 0;
+	static var calmSeconds:Int = 0;
 
 	public static function init():Void
 	{
@@ -129,6 +139,7 @@ class Optimizer
 		FlxG.signals.postUpdate.add(onPostUpdate);
 		FlxG.signals.preStateSwitch.add(onPreStateSwitch);
 		FlxG.signals.postStateSwitch.add(onPostStateSwitch);
+		FlxG.signals.focusLost.add(onFocusLost);
 
 		apply();
 		writeReport();
@@ -144,6 +155,11 @@ class Optimizer
 	public static function refresh():Void
 	{
 		apply();
+	}
+
+	public static function isLowEnd():Bool
+	{
+		return weakness >= 4 || memoryLevel >= 2;
 	}
 
 	public static function beforeSave():Void
@@ -190,6 +206,7 @@ class Optimizer
 		if (MODES.indexOf(newMode) == -1) return;
 
 		mode = newMode;
+		stressStep = 0;
 
 		if (mode == 'AUTO')
 		{
@@ -219,6 +236,9 @@ class Optimizer
 		if (MEMORY_PROFILES.indexOf(value) == -1) return;
 
 		memoryProfile = value;
+		pressure = 0;
+		hotSeconds = 0;
+		calmSeconds = 0;
 		saveStore();
 		requestApply();
 		writeReport();
@@ -290,6 +310,9 @@ class Optimizer
 		if (current > OFF && powerCap > 0)
 			target = capped(target, powerCap);
 
+		if (current > OFF && stressStep > 0 && fpsLimit == 'DEFAULT')
+			target = capped(target, STRESS_CAPS[stressStep]);
+
 		if (target < MIN_FPS)
 			target = MIN_FPS;
 
@@ -340,7 +363,8 @@ class Optimizer
 	public static function describe():String
 	{
 		return 'Optimizer[mode=' + mode + ', level=' + levelName(level) + (pending ? ' (change pending)' : '') + ', fps limit=' + fpsLimit
-			+ (powerCap > 0 ? ', power cap=' + powerCap : '') + ', gc=' + (gcFrozen ? 'frozen' : 'auto') + ', memory=' + memoryProfileName()
+			+ (powerCap > 0 ? ', power cap=' + powerCap : '') + (stressStep > 0 ? ', stress cap=' + STRESS_CAPS[stressStep] : '')
+			+ ', gc=' + (gcFrozen ? 'frozen' : 'auto') + ', memory=' + memoryProfileName() + (pressure > 0 ? ', pressure=' + pressure : '')
 			+ ', weakness=' + weakness + ', ' + DeviceMonitor.architecture() + ' ' + bits + '-bit]';
 	}
 
@@ -355,7 +379,11 @@ class Optimizer
 			'level: ' + levelName(level),
 			'learned level: ' + levelName(learned),
 			'memory profile: ' + memoryProfileName(),
+			'memory pressure: ' + pressure,
+			'memory budget: ' + Math.round(memoryCeiling() / MEGABYTE) + ' MB',
+			'memory used: ' + Math.round(usedMemory() / MEGABYTE) + ' MB',
 			'fps limit: ' + fpsLimit,
+			'stress fps cap: ' + (stressStep > 0 ? Std.string(STRESS_CAPS[stressStep]) : 'none'),
 			'target fps: ' + FlxG.drawFramerate,
 			'average fps: ' + Math.round(stats.avgFps),
 			'1% low fps: ' + Math.round(stats.low1Fps),
@@ -696,7 +724,8 @@ class Optimizer
 
 		if (ramMb > 0)
 		{
-			if (ramMb <= 1536) score += 3;
+			if (ramMb <= 1024) score += 4;
+			else if (ramMb <= 1536) score += 3;
 			else if (ramMb <= 2560) score += 2;
 			else if (ramMb <= 4096) score += 1;
 		}
@@ -776,6 +805,33 @@ class Optimizer
 		return autoLevel();
 	}
 
+	static function baseMemoryLevel():Int
+	{
+		var heap:Float = SwitchHeap.getHeapBytes() / MEGABYTE;
+
+		if (heap > 0)
+		{
+			if (heap <= 256) return 3;
+			if (heap <= 512) return 2;
+			return 1;
+		}
+
+		var result:Int = 1;
+
+		if (ramMb > 0)
+		{
+			if (ramMb <= 2048)
+				result = 3;
+			else if (ramMb <= 4096)
+				result = 2;
+		}
+
+		if (weakness >= 7 && result < 2)
+			result = 2;
+
+		return result;
+	}
+
 	static function resolveMemoryLevel():Int
 	{
 		switch (memoryProfile)
@@ -787,24 +843,19 @@ class Optimizer
 			default:
 		}
 
-		var heap:Float = SwitchHeap.getHeapBytes() / MEGABYTE;
+		var base:Int = baseMemoryLevel();
 
-		if (heap > 0)
-		{
-			if (heap <= 256) return 3;
-			if (heap <= 512) return 2;
-			return 1;
-		}
+		return pressure > base ? pressure : base;
+	}
 
-		if (ramMb > 0 && ramMb <= 4096)
-			return 2;
-
-		return 1;
+	static inline function effectiveMemoryLevel():Int
+	{
+		return memoryProfile == 'AUTO' && pressure > memoryLevel ? pressure : memoryLevel;
 	}
 
 	static inline function memoryScale():Float
 	{
-		return [1.0, 0.85, 0.7, 0.55][memoryLevel];
+		return [1.0, 0.85, 0.7, 0.55][effectiveMemoryLevel()];
 	}
 
 	static function memoryProfileBlocked():Bool
@@ -863,6 +914,7 @@ class Optimizer
 				if (level >= EXTREME)
 				{
 					forceValue('antialiasing', false);
+					forceValue('noteSplashes', false);
 					forceMaxFloat('splashAlpha', 0.0);
 				}
 				else
@@ -876,10 +928,14 @@ class Optimizer
 			forceValue('cacheOnGPU', true);
 			#end
 
+			if (memoryLevel >= 2)
+				forceMaxFloat('splashAlpha', 0.5);
+
 			if (memoryLevel >= 3)
 			{
 				forceValue('lowQuality', true);
 				forceValue('shaders', false);
+				forceMaxFloat('splashAlpha', 0.2);
 			}
 		}
 
@@ -946,6 +1002,14 @@ class Optimizer
 			FlxG.game.focusLostFramerate = 30;
 		else
 			FlxG.game.focusLostFramerate = focusLostOriginal;
+	}
+
+	static function onFocusLost():Void
+	{
+		if (!initialized || level < BALANCED || suspended || inSong()) return;
+
+		thawGc();
+		flushMemory();
 	}
 
 	static function onPreStateSwitch():Void
@@ -1095,16 +1159,65 @@ class Optimizer
 				goodWindows++;
 		}
 
-		if (slowWindows >= SLOW_WINDOWS_TO_ESCALATE && level < EXTREME)
+		if (slowWindows >= SLOW_WINDOWS_TO_ESCALATE)
 		{
-			slowWindows = 0;
-			escalate();
+			if (level < EXTREME)
+			{
+				slowWindows = 0;
+				escalate();
+			}
+			else if (fpsLimit == 'DEFAULT')
+				stress();
 		}
-		else if (goodWindows >= recoverNeeded && learned > detectBaseLevel())
+		else if (goodWindows >= recoverNeeded)
 		{
-			goodWindows = 0;
-			recover();
+			if (stressStep > 0)
+			{
+				goodWindows = 0;
+				recoverNeeded = recoverNeeded * 2 > GOOD_WINDOWS_MAX ? GOOD_WINDOWS_MAX : recoverNeeded * 2;
+				relax();
+			}
+			else if (learned > detectBaseLevel())
+			{
+				goodWindows = 0;
+				recover();
+			}
 		}
+	}
+
+	static function stress():Void
+	{
+		var next:Int = stressStep + 1;
+
+		while (next < STRESS_CAPS.length && STRESS_CAPS[next] >= FlxG.drawFramerate)
+			next++;
+
+		slowWindows = 0;
+		goodWindows = 0;
+
+		if (next >= STRESS_CAPS.length) return;
+
+		stressStep = next;
+		applyFramerate();
+		resetWindow();
+		windowDirty = true;
+		writeReport();
+
+		trace('Optimizer: sustained low FPS -> ' + describe());
+	}
+
+	static function relax():Void
+	{
+		if (stressStep <= 0) return;
+
+		stressStep--;
+		slowWindows = 0;
+		applyFramerate();
+		resetWindow();
+		windowDirty = true;
+		writeReport();
+
+		trace('Optimizer: stable FPS -> ' + describe());
 	}
 
 	static function escalate():Void
@@ -1184,6 +1297,40 @@ class Optimizer
 		#end
 	}
 
+	static function trackPressure(used:Float):Void
+	{
+		var hot:Bool = DeviceMonitor.lowMemory || (isLowEnd() && used > memoryCeiling() * PRESSURE_OVERSHOOT);
+
+		if (hot)
+		{
+			calmSeconds = 0;
+			hotSeconds++;
+
+			if (hotSeconds >= PRESSURE_HOT_SECONDS && pressure < PRESSURE_MAX)
+			{
+				hotSeconds = 0;
+				pressure++;
+				requestApply();
+				writeReport();
+				trace('Optimizer: memory pressure -> ' + describe());
+			}
+		}
+		else
+		{
+			hotSeconds = 0;
+			calmSeconds++;
+
+			if (calmSeconds >= PRESSURE_CALM_SECONDS && pressure > 0)
+			{
+				calmSeconds = 0;
+				pressure--;
+				requestApply();
+				writeReport();
+				trace('Optimizer: memory calm -> ' + describe());
+			}
+		}
+	}
+
 	static function watchMemory():Void
 	{
 		#if !html5
@@ -1198,12 +1345,18 @@ class Optimizer
 		}
 		#end
 
+		if (memoryProfile == 'AUTO')
+			trackPressure(used);
+
 		if (DeviceMonitor.lowMemory)
 			thawGc();
 
 		if (cleanCooldown <= 0 && (DeviceMonitor.lowMemory || used > memoryCeiling()))
 		{
-			flushMemory();
+			if (inSong() && !DeviceMonitor.lowMemory)
+				collect(false);
+			else
+				flushMemory();
 
 			var after:Float = usedMemory();
 

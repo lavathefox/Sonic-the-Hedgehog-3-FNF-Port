@@ -18,6 +18,19 @@ class SwitchPads
 		pro = false;
 		padName = '';
 
+		var mode:String = SwitchConfig.data.joyConMode;
+
+		if (SwitchInput.hidActive() && SwitchHid.connected)
+		{
+			padName = SwitchHid.styleName();
+			pro = (SwitchHid.styleSet & 1) != 0;
+			if (mode == 'on')
+				single = true;
+			else if (mode == 'auto')
+				single = SwitchHid.singleJoyCon;
+			return;
+		}
+
 		if (FlxG.gamepads == null || FlxG.gamepads.numActiveGamepads < 1)
 			return;
 
@@ -25,7 +38,6 @@ class SwitchPads
 		padName = nameOf(pad);
 		pro = padName.indexOf('pro controller') >= 0;
 
-		var mode:String = SwitchConfig.data.joyConMode;
 		if (mode == 'on')
 			single = true;
 		else if (mode == 'auto')

@@ -24,19 +24,24 @@ trap 'rm -rf "$stage"' EXIT
 pack() {
 	local name="$1"
 	local config="$2"
+	local readme="$3"
 	local data="$stage/$name/switch/$app"
 
 	mkdir -p "$data/mods" "$data/saves" "$data/crash" "$data/logs" "$data/shaderCrashes"
 	cp "$nro" "$data/$app.nro"
 
-	if [ -n "$config" ]; then
+	if [ -n "$config" ] && [ -f "$config" ]; then
 		cp "$config" "$data/switch_config.json"
 	fi
 
-	(cd "$stage/$name" && zip -qr "$out/$name.zip" switch)
+	if [ -n "$readme" ] && [ -f "$readme" ]; then
+		cp "$readme" "$stage/$name/README-EDEN.txt"
+	fi
+
+	(cd "$stage/$name" && zip -qr "$out/$name.zip" .)
 }
 
-pack "$app-switch" ""
-pack "$app-switch-emulator" "$root/setup/switch/emulator.json"
+pack "$app-switch" "" ""
+pack "$app-switch-emulator" "$root/setup/switch/emulator.json" "$root/setup/switch/EDEN.txt"
 
 echo "packages written to $out"

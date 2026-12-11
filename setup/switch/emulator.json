@@ -1,5 +1,5 @@
 {
-  "configVersion": 1,
+  "configVersion": 6,
   "emulatorMode": "on",
   "emulatorSafe": true,
   "autoSafeMode": true,
@@ -13,5 +13,20 @@
   "forceNoAntialiasing": true,
   "disableShaders": true,
   "disableGpuCache": true,
-  "lowQuality": false
+  "lowQuality": false,
+  "swapFaceButtons": false,
+  "swapAB": false,
+  "swapXY": false,
+  "inputBackend": "auto",
+  "stickAsDpad": true,
+  "stickDeadzone": 0.3,
+  "menuRepeat": true,
+  "menuRepeatDelay": 0.4,
+  "menuRepeatRate": 0.09,
+  "mirrorMobileCodes": true,
+  "pauseOnDisconnect": true,
+  "joyConMode": "auto",
+  "padLossGrace": 1.5,
+  "padLossGraceEmulator": 3,
+  "inputDebug": false
 }

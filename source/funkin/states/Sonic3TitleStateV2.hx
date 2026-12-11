@@ -75,6 +75,7 @@ class Sonic3TitleStateV2 extends MusicBeatState
 	var LOGO_APEX_Y:Float = -27;
 	var LOGO_REST_Y:Float = -3;
 	var LOGO_UNFINAL_Y:Float = -3;
+	var LOGO_BEFORE_Y:Float = -3;
 	var LOGO_FINAL_Y:Float = -3;
 	var LOGO_SETTLE_FRAMES:Int = 8;
 	var LOGO_RISE_FRAMES:Int = 23;
@@ -193,6 +194,7 @@ class Sonic3TitleStateV2 extends MusicBeatState
 		LOGO_APEX_Y = layoutNum(root, 'logoApexY', LOGO_APEX_Y);
 		LOGO_REST_Y = layoutNum(root, 'logoRestY', LOGO_REST_Y);
 		LOGO_UNFINAL_Y = layoutNum(root, 'logoUnfinalY', LOGO_REST_Y);
+		LOGO_BEFORE_Y = layoutNum(root, 'logoBeforeY', LOGO_UNFINAL_Y);
 		LOGO_FINAL_Y = layoutNum(root, 'logoFinalY', LOGO_REST_Y);
 		LOGO_SETTLE_FRAMES = Std.int(Math.max(1, layoutNum(root, 'logoSettleFrames', LOGO_SETTLE_FRAMES)));
 		LOGO_RISE_FRAMES = Std.int(Math.max(2, layoutNum(root, 'logoRiseFrames', LOGO_RISE_FRAMES)));
@@ -578,8 +580,9 @@ class Sonic3TitleStateV2 extends MusicBeatState
 
 	function stepSettle():Void
 	{
-		var from:Float = settleStage == 1 ? LOGO_REST_Y : LOGO_UNFINAL_Y;
-		var to:Float = settleStage == 1 ? LOGO_UNFINAL_Y : LOGO_FINAL_Y;
+		var points:Array<Float> = [LOGO_REST_Y, LOGO_UNFINAL_Y, LOGO_BEFORE_Y, LOGO_FINAL_Y];
+		var from:Float = points[settleStage - 1];
+		var to:Float = points[settleStage];
 		var total:Int = from == to ? 1 : LOGO_SETTLE_FRAMES;
 
 		settleFrame++;
@@ -592,7 +595,7 @@ class Sonic3TitleStateV2 extends MusicBeatState
 		settleFrame = 0;
 		settleStage++;
 
-		if (settleStage > 2)
+		if (settleStage > 3)
 		{
 			logoActive = false;
 			showMenu();

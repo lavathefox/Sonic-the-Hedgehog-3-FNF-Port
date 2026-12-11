@@ -22,6 +22,9 @@ typedef SwitchConfigData =
 	var disableGpuCache:Bool;
 	var lowQuality:Bool;
 	var swapFaceButtons:Bool;
+	var swapAB:Bool;
+	var swapXY:Bool;
+	var inputBackend:String;
 	var stickAsDpad:Bool;
 	var stickDeadzone:Float;
 	var menuRepeat:Bool;
@@ -46,7 +49,7 @@ class SwitchConfig
 	public static function defaults():SwitchConfigData
 	{
 		return {
-			configVersion: 5,
+			configVersion: 6,
 			emulatorMode: 'auto',
 			emulatorSafe: true,
 			autoSafeMode: true,
@@ -62,6 +65,9 @@ class SwitchConfig
 			disableGpuCache: false,
 			lowQuality: false,
 			swapFaceButtons: false,
+			swapAB: false,
+			swapXY: false,
+			inputBackend: 'auto',
 			stickAsDpad: true,
 			stickDeadzone: 0.3,
 			menuRepeat: true,
@@ -165,6 +171,12 @@ class SwitchConfig
 		data.lowQuality = readBool(src, 'lowQuality', data.lowQuality);
 
 		data.swapFaceButtons = readBool(src, 'swapFaceButtons', data.swapFaceButtons);
+		data.swapAB = readBool(src, 'swapAB', data.swapAB);
+		data.swapXY = readBool(src, 'swapXY', data.swapXY);
+
+		var backend:String = readString(src, 'inputBackend', data.inputBackend).toLowerCase();
+		data.inputBackend = (backend == 'hid' || backend == 'sdl' || backend == 'both') ? backend : 'auto';
+
 		data.stickAsDpad = readBool(src, 'stickAsDpad', data.stickAsDpad);
 		data.stickDeadzone = bound(readFloat(src, 'stickDeadzone', data.stickDeadzone), 0.05, 0.9);
 		data.menuRepeat = readBool(src, 'menuRepeat', data.menuRepeat);

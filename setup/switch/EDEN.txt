@@ -1,0 +1,19 @@
+Sonic 3 FNF Port on Eden
+
+1. Extract this zip into the emulator sdmc folder (File > Open yuzu Folder / Eden Folder > sdmc). The result must be sdmc/switch/Sonic3-FNF-Port/.
+2. Open Sonic3-FNF-Port.nro (File > Load File).
+
+Controls
+- Emulation > Configure > Controls > Player 1.
+- Set Connected, Controller Type Pro Controller, Input Device Keyboard (or your real gamepad).
+- Map every button: A, B, X, Y, D-Pad, Left Stick, L, R, ZL, ZR, Plus, Minus. Press Apply and OK.
+- Do not rely on Handheld unless you map it too. The game reads Player 1 and Handheld.
+- If a keyboard key does nothing, check that no other player is mapped to the same key.
+
+In game
+- Hold L + R and press Minus to show the input overlay. It prints the active backend (hid or sdl), the controller type, the raw button bits and the buttons currently held.
+- Notes: D-Pad plus X, Y, B, A as printed on a Switch controller.
+- If A and B or X and Y are swapped, set swapAB or swapXY to true in switch_config.json, next to the .nro.
+- inputBackend in switch_config.json: auto (default), hid, sdl or both.
+
+Logs are written to sdmc/switch/Sonic3-FNF-Port/logs/.

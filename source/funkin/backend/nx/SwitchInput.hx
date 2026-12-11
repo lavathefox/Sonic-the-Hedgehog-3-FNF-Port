@@ -29,6 +29,7 @@ class SwitchInput
 	public static var lastKey(default, null):Int = -1;
 	public static var inputSeen(default, null):Bool = false;
 	public static var silentSeconds(default, null):Float = 0;
+	public static var sdlFallback(default, null):Bool = false;
 
 	static inline var PAD_REFRESH_TICKS:Int = 30;
 	static inline var MISMATCH_TICKS:Int = 180;
@@ -72,6 +73,7 @@ class SwitchInput
 	static var stickNow:Array<Bool> = [false, false, false, false];
 	static var stickPrev:Array<Bool> = [false, false, false, false];
 	static var mismatchLogged:Bool = false;
+	static var hidWasConnected:Bool = false;
 
 	public static function attach():Void
 	{
@@ -79,6 +81,7 @@ class SwitchInput
 			return;
 
 		attached = true;
+		var hidOk:Bool = SwitchConfig.data.inputBackend != 'sdl' && SwitchHid.init();
 		installDefaults();
 		tunePads();
 		SwitchPads.refresh();
@@ -87,7 +90,18 @@ class SwitchInput
 		FlxG.gamepads.deviceDisconnected.add(onDisconnected);
 		if (FlxG.stage != null)
 			FlxG.stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown);
-		SwitchLog.breadcrumb('input attached, pads ' + FlxG.gamepads.numActiveGamepads + ', lime pads ' + limePads() + ', ' + describePad());
+		SwitchLog.breadcrumb('input attached, backend ' + backendName() + ', hid ' + (hidOk ? 'ready' : 'unavailable') + ', pads ' + connectedPads() + ', lime pads '
+			+ limePads() + ', ' + describePad());
+	}
+
+	public static function hidActive():Bool
+		return SwitchHid.ready && !sdlFallback && SwitchConfig.data.inputBackend != 'sdl';
+
+	public static function backendName():String
+	{
+		if (!hidActive())
+			return 'sdl';
+		return SwitchConfig.data.inputBackend == 'both' ? 'hid+sdl' : 'hid';
 	}
 
 	public static function describePad():String
@@ -107,26 +121,38 @@ class SwitchInput
 
 	public static function translate(id:FlxGamepadInputID):FlxGamepadInputID
 	{
-		if (!SwitchConfig.data.swapFaceButtons)
-			return id;
+		var cfg = SwitchConfig.data;
+		var ab:Bool = cfg.swapFaceButtons || cfg.swapAB;
+		var xy:Bool = cfg.swapFaceButtons || cfg.swapXY;
 
-		if (id == FlxGamepadInputID.A)
+		if (ab && id == FlxGamepadInputID.A)
 			return FlxGamepadInputID.B;
-		if (id == FlxGamepadInputID.B)
+		if (ab && id == FlxGamepadInputID.B)
 			return FlxGamepadInputID.A;
-		if (id == FlxGamepadInputID.X)
+		if (xy && id == FlxGamepadInputID.X)
 			return FlxGamepadInputID.Y;
-		if (id == FlxGamepadInputID.Y)
+		if (xy && id == FlxGamepadInputID.Y)
 			return FlxGamepadInputID.X;
 		return id;
 	}
 
 	public static function check(key:FlxGamepadInputID, state:Int):Bool
+		return rawCheck(translate(key), state);
+
+	public static function rawCheck(id:FlxGamepadInputID, state:Int):Bool
 	{
-		var id:FlxGamepadInputID = translate(key);
 		var stick:Int = stickIndex(id);
 		if (stick >= 0 && stickTest(stick, state))
 			return true;
+
+		var hid:Bool = hidActive();
+		if (hid && SwitchHid.check(id, state))
+			return true;
+		if (hid && SwitchConfig.data.inputBackend != 'both')
+			return false;
+
+		if (FlxG.gamepads == null)
+			return false;
 		if (test(id, state))
 			return true;
 		if (id == FlxGamepadInputID.LEFT_TRIGGER)
@@ -155,7 +181,12 @@ class SwitchInput
 		return SwitchConfig.data.menuRepeat && pulses.get(action) == true;
 
 	public static function connectedPads():Int
-		return FlxG.gamepads == null ? 0 : FlxG.gamepads.numActiveGamepads;
+	{
+		var count:Int = FlxG.gamepads == null ? 0 : FlxG.gamepads.numActiveGamepads;
+		if (count < 1 && hidActive() && SwitchHid.connected)
+			count = 1;
+		return count;
+	}
 
 	static inline function test(id:FlxGamepadInputID, state:Int):Bool
 	{
@@ -199,8 +230,15 @@ class SwitchInput
 
 		var x:Float = 0;
 		var y:Float = 0;
+		var hid:Bool = hidActive();
 
-		if (FlxG.gamepads != null)
+		if (hid)
+		{
+			x = SwitchHid.navX;
+			y = -SwitchHid.navY;
+		}
+
+		if ((!hid || SwitchConfig.data.inputBackend == 'both') && FlxG.gamepads != null)
 		{
 			var pads:Array<FlxGamepad> = [FlxG.gamepads.firstActive, FlxG.gamepads.lastActive];
 			for (pad in pads)
@@ -223,13 +261,22 @@ class SwitchInput
 		stickNow[3] = x > limit;
 	}
 
+	static function flixelInput():Bool
+	{
+		if (FlxG.gamepads == null || FlxG.gamepads.numActiveGamepads < 1)
+			return false;
+		return FlxG.gamepads.anyPressed(FlxGamepadInputID.ANY);
+	}
+
 	static function padInput():Bool
 	{
+		if (hidActive() && SwitchHid.anyInput)
+			return true;
 		if (FlxG.gamepads == null || FlxG.gamepads.numActiveGamepads < 1)
 			return false;
 		if (stickNow[0] || stickNow[1] || stickNow[2] || stickNow[3])
 			return true;
-		return FlxG.gamepads.anyPressed(FlxGamepadInputID.ANY);
+		return flixelInput();
 	}
 
 	static function trackActivity():Void
@@ -240,7 +287,7 @@ class SwitchInput
 		if (keyEvents > 0 || padInput())
 		{
 			inputSeen = true;
-			SwitchLog.info('first input detected, keys ' + keyEvents + ', pads ' + connectedPads() + ', lime pads ' + limePads());
+			SwitchLog.info('first input detected, backend ' + backendName() + ', keys ' + keyEvents + ', pads ' + connectedPads() + ', lime pads ' + limePads());
 			return;
 		}
 
@@ -251,6 +298,43 @@ class SwitchInput
 			mismatchLogged = true;
 			SwitchLog.warn('lime reports ' + limePads() + ' pads but flixel has none');
 		}
+	}
+
+	static function checkFallback():Void
+	{
+		if (sdlFallback || !SwitchHid.ready || SwitchHid.everInput || SwitchConfig.data.inputBackend != 'auto')
+			return;
+
+		if (flixelInput())
+		{
+			sdlFallback = true;
+			SwitchPads.refresh();
+			SwitchLog.warn('hid reported nothing while the sdl pad has input, falling back to sdl');
+		}
+	}
+
+	static function trackHid(now:Float):Void
+	{
+		if (!SwitchHid.ready)
+			return;
+
+		var present:Bool = SwitchHid.connected;
+
+		if (present && !hidWasConnected)
+		{
+			padLossPending = false;
+			SwitchPads.refresh();
+			SwitchLog.info('hid controller present: ' + SwitchHid.styleName() + ', ' + describePad());
+		}
+		else if (!present && hidWasConnected && hidActive())
+		{
+			padLossPending = true;
+			padLossAt = now;
+			SwitchPads.refresh();
+			SwitchLog.info('hid controller gone');
+		}
+
+		hidWasConnected = present;
 	}
 
 	static function onKeyDown(e:KeyboardEvent):Void
@@ -314,6 +398,8 @@ class SwitchInput
 
 	static function onDisconnected(pad:FlxGamepad):Void
 	{
+		if (hidActive())
+			return;
 		padLossPending = true;
 		padLossAt = Timer.stamp();
 		SwitchPads.refresh();
@@ -327,6 +413,10 @@ class SwitchInput
 			return;
 
 		var now:Float = Timer.stamp();
+
+		SwitchHid.update();
+		checkFallback();
+		trackHid(now);
 
 		tick++;
 		if (tick % PAD_REFRESH_TICKS == 0)
@@ -402,7 +492,7 @@ class SwitchInput
 
 	static function resolvePadLoss(now:Float):Void
 	{
-		if (FlxG.gamepads.numActiveGamepads > 0)
+		if (connectedPads() > 0)
 		{
 			padLossPending = false;
 			return;

@@ -74,6 +74,9 @@ class Sonic3TitleStateV2 extends MusicBeatState
 	var LOGO_START_Y:Float = 260;
 	var LOGO_APEX_Y:Float = -27;
 	var LOGO_REST_Y:Float = -3;
+	var LOGO_UNFINAL_Y:Float = -3;
+	var LOGO_FINAL_Y:Float = -3;
+	var LOGO_SETTLE_FRAMES:Int = 8;
 	var LOGO_RISE_FRAMES:Int = 23;
 	var LOGO_GRAVITY:Float = 0.21875;
 	var LOGO_BOUNCE_DAMPING:Float = 0.45;
@@ -87,6 +90,9 @@ class Sonic3TitleStateV2 extends MusicBeatState
 	var logoVelocity:Float = 0;
 	var logoRiseDecel:Float = 0;
 	var logoStepTimer:Float = 0;
+
+	var settleStage:Int = 0;
+	var settleFrame:Int = 0;
 
 	public static var MOON_PHASES:Array<String> = [
 		'titleBgNightNew',
@@ -186,6 +192,9 @@ class Sonic3TitleStateV2 extends MusicBeatState
 		LOGO_START_Y = layoutNum(root, 'logoStartY', LOGO_START_Y);
 		LOGO_APEX_Y = layoutNum(root, 'logoApexY', LOGO_APEX_Y);
 		LOGO_REST_Y = layoutNum(root, 'logoRestY', LOGO_REST_Y);
+		LOGO_UNFINAL_Y = layoutNum(root, 'logoUnfinalY', LOGO_REST_Y);
+		LOGO_FINAL_Y = layoutNum(root, 'logoFinalY', LOGO_REST_Y);
+		LOGO_SETTLE_FRAMES = Std.int(Math.max(1, layoutNum(root, 'logoSettleFrames', LOGO_SETTLE_FRAMES)));
 		LOGO_RISE_FRAMES = Std.int(Math.max(2, layoutNum(root, 'logoRiseFrames', LOGO_RISE_FRAMES)));
 		LOGO_GRAVITY = layoutNum(root, 'logoGravity', LOGO_GRAVITY);
 		LOGO_BOUNCE_DAMPING = layoutNum(root, 'logoBounce', LOGO_BOUNCE_DAMPING);
@@ -561,12 +570,43 @@ class Sonic3TitleStateV2 extends MusicBeatState
 		logoStepTimer = 0;
 		logoRising = true;
 		logoActive = true;
+		settleStage = 0;
+		settleFrame = 0;
 
 		title.y = Math.round(logoY);
 	}
 
+	function stepSettle():Void
+	{
+		var from:Float = settleStage == 1 ? LOGO_REST_Y : LOGO_UNFINAL_Y;
+		var to:Float = settleStage == 1 ? LOGO_UNFINAL_Y : LOGO_FINAL_Y;
+		var total:Int = from == to ? 1 : LOGO_SETTLE_FRAMES;
+
+		settleFrame++;
+		logoY = from + (to - from) * Math.min(1, settleFrame / total);
+		title.y = Math.round(logoY);
+
+		if (settleFrame < total)
+			return;
+
+		settleFrame = 0;
+		settleStage++;
+
+		if (settleStage > 2)
+		{
+			logoActive = false;
+			showMenu();
+		}
+	}
+
 	function stepLogo():Void
 	{
+		if (settleStage > 0)
+		{
+			stepSettle();
+			return;
+		}
+
 		if (logoRising)
 		{
 			logoVelocity += logoRiseDecel;
@@ -592,12 +632,7 @@ class Sonic3TitleStateV2 extends MusicBeatState
 			logoVelocity = -logoVelocity * LOGO_BOUNCE_DAMPING;
 
 			if (-logoVelocity < LOGO_MIN_BOUNCE_SPEED)
-			{
-				logoActive = false;
-				title.y = LOGO_REST_Y;
-				showMenu();
-				return;
-			}
+				settleStage = 1;
 		}
 
 		title.y = Math.round(logoY);

@@ -1,8 +1,8 @@
-package external.switch;
+package external.nx;
 
-import backend.switch.SwitchConfig;
-import backend.switch.SwitchLog;
-import backend.switch.SwitchRuntime;
+import backend.nx.SwitchConfig;
+import backend.nx.SwitchLog;
+import backend.nx.SwitchRuntime;
 import haxe.Json;
 
 class SwitchAPI

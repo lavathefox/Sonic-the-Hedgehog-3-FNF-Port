@@ -124,6 +124,7 @@ class TitleScreenEditorState extends SonicEditorBase
 			fInt('logoApexY', 'Logo Apex Y', -27, -640, 640),
 			fInt('logoRestY', 'Logo Rest Y', -3, -640, 640),
 			fInt('logoUnfinalY', 'Logo Unfinal Y', -3, -640, 640),
+			fInt('logoBeforeY', 'Logo Before Y', -3, -640, 640),
 			fInt('logoFinalY', 'Logo Final Y', -3, -640, 640),
 			fInt('logoSettleFrames', 'Logo Settle Frames', 8, 1, 240),
 			fInt('logoRiseFrames', 'Logo Rise Frames', 23, 2, 240),
@@ -177,8 +178,11 @@ class TitleScreenEditorState extends SonicEditorBase
 		{
 			var root:Dynamic = Json.parse(raw);
 			if (Reflect.hasField(root, 'logoRestY'))
-				for (k in ['logoUnfinalY', 'logoFinalY'])
-					if (!Reflect.hasField(root, k)) Reflect.setField(root, k, Reflect.field(root, 'logoRestY'));
+				if (!Reflect.hasField(root, 'logoUnfinalY')) Reflect.setField(root, 'logoUnfinalY', Reflect.field(root, 'logoRestY'));
+			if (Reflect.hasField(root, 'logoUnfinalY') && !Reflect.hasField(root, 'logoBeforeY'))
+				Reflect.setField(root, 'logoBeforeY', Reflect.field(root, 'logoUnfinalY'));
+			if (Reflect.hasField(root, 'logoRestY') && !Reflect.hasField(root, 'logoFinalY'))
+				Reflect.setField(root, 'logoFinalY', Reflect.field(root, 'logoRestY'));
 			for (f in fields)
 				if (!Reflect.hasField(root, f.key)) Reflect.setField(root, f.key, f.def);
 			entries = [root];
@@ -268,9 +272,9 @@ class TitleScreenEditorState extends SonicEditorBase
 		grid.visible = false;
 		put(grid);
 
-		for (i in 0...5)
+		for (i in 0...6)
 		{
-			var g:FlxSprite = block(0, 0, LOGICAL_W, 1, [0xFFFF4060, 0xFF40FF80, 0xFF40D8FF, 0xFFFF80FF, 0xFFFFA040][i], 0.7);
+			var g:FlxSprite = block(0, 0, LOGICAL_W, 1, [0xFFFF4060, 0xFF40FF80, 0xFF40D8FF, 0xFFFF80FF, 0xFFFFFF40, 0xFFFFA040][i], 0.7);
 			g.visible = false;
 			guides.push(g);
 		}
@@ -603,8 +607,9 @@ class TitleScreenEditorState extends SonicEditorBase
 
 	function stepSettle()
 	{
-		var from:Float = num(settleStage == 1 ? 'logoRestY' : 'logoUnfinalY');
-		var to:Float = num(settleStage == 1 ? 'logoUnfinalY' : 'logoFinalY');
+		var points:Array<String> = ['logoRestY', 'logoUnfinalY', 'logoBeforeY', 'logoFinalY'];
+		var from:Float = num(points[settleStage - 1]);
+		var to:Float = num(points[settleStage]);
 		var total:Int = from == to ? 1 : Std.int(Math.max(1, num('logoSettleFrames')));
 
 		settleFrame++;
@@ -614,7 +619,7 @@ class TitleScreenEditorState extends SonicEditorBase
 
 		settleFrame = 0;
 		settleStage++;
-		if (settleStage > 2)
+		if (settleStage > 3)
 		{
 			bounceActive = false;
 			refreshPreview();
@@ -712,8 +717,12 @@ class TitleScreenEditorState extends SonicEditorBase
 		}
 
 		var settle:Int = Std.int(Math.max(1, num('logoSettleFrames')));
-		var unfinal:Float = num('logoUnfinalY');
-		steps += (unfinal == rest ? 1 : settle) + (num('logoFinalY') == unfinal ? 1 : settle);
+		var last:Float = rest;
+		for (k in ['logoUnfinalY', 'logoBeforeY', 'logoFinalY'])
+		{
+			steps += num(k) == last ? 1 : settle;
+			last = num(k);
+		}
 
 		var secs:Float = Math.round(steps / 60 * 100) / 100;
 		return steps + 'f / ' + secs + 's\n' + hits + ' hits' + (settled ? '' : ' (no rest)');
@@ -811,7 +820,7 @@ class TitleScreenEditorState extends SonicEditorBase
 	{
 		var ks:Array<String> = [t.kx];
 		if (t.ky != null) ks.push(t.ky);
-		if (t.name == 'LOGO') ks = ks.concat(['logoRestY', 'logoUnfinalY', 'logoSettleFrames', 'logoStartY', 'logoApexY', 'logoRiseFrames', 'logoGravity', 'logoBounce']);
+		if (t.name == 'LOGO') ks = ks.concat(['logoRestY', 'logoUnfinalY', 'logoBeforeY', 'logoSettleFrames', 'logoStartY', 'logoApexY', 'logoRiseFrames', 'logoGravity', 'logoBounce']);
 		return ks;
 	}
 
@@ -855,7 +864,7 @@ class TitleScreenEditorState extends SonicEditorBase
 	function cycleLogoPoint()
 	{
 		if (bounceActive || introBusy()) return;
-		var points:Array<String> = ['logoFinalY', 'logoUnfinalY', 'logoRestY'];
+		var points:Array<String> = ['logoFinalY', 'logoBeforeY', 'logoUnfinalY', 'logoRestY'];
 		cur = 1;
 		targets[cur].ky = points[(points.indexOf(targets[cur].ky) + 1) % points.length];
 		refreshPreview();
@@ -1017,7 +1026,8 @@ class TitleScreenEditorState extends SonicEditorBase
 		guides[1].y = num('logoApexY');
 		guides[2].y = num('logoRestY');
 		guides[3].y = num('logoUnfinalY');
-		guides[4].y = num('logoFinalY');
+		guides[4].y = num('logoBeforeY');
+		guides[5].y = num('logoFinalY');
 		for (g in guides)
 			g.visible = targets[cur].name == 'LOGO';
 

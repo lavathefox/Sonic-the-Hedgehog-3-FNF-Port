@@ -491,8 +491,11 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		if (o == null) return;
 		o.cameras = cams;
 		if (Std.isOfType(o, FlxGroup))
-			for (m in cast(o, FlxGroup).members)
+		{
+			var g:FlxGroup = cast o;
+			for (m in g.members)
 				setCams(m, cams);
+		}
 	}
 
 	function syncWorldCams()

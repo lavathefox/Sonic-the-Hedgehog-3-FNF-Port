@@ -33,6 +33,10 @@ typedef CamKey =
 	var angle:Float;
 	var ease:String;
 	var focus:String;
+	var split:Bool;
+	var focus2:String;
+	var x2:Float;
+	var y2:Float;
 }
 
 typedef CamSection =
@@ -151,6 +155,9 @@ typedef CamValue =
 	var y:Float;
 	var zoom:Float;
 	var angle:Float;
+	var split:Bool;
+	var x2:Float;
+	var y2:Float;
 }
 
 typedef TBtn =
@@ -167,6 +174,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	static inline var PY:Int = 34;
 	static inline var PW:Int = 640;
 	static inline var PH:Int = 360;
+	static inline var HALF_W:Int = 319;
+	static inline var SPLIT_COL:Int = 0xFFB060FF;
 
 	static inline var TLX:Int = 20;
 	static inline var TLY:Int = 404;
@@ -240,7 +249,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var bfPos:Array<Float> = [880, 400];
 	var dadPos:Array<Float> = [360, 400];
 	var gfPos:Array<Float> = [620, 330];
-	var defView:CamValue = {x: 640, y: 360, zoom: 1, angle: 0};
+	var defView:CamValue = {x: 640, y: 360, zoom: 1, angle: 0, split: false, x2: 640, y2: 360};
 	var stageZoom:Float = 1;
 	var worldGrid:FlxSprite;
 	var worldLayer:FlxGroup;
@@ -294,10 +303,16 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var speed:Float = 1;
 
 	var viewCam:FlxCamera;
+	var viewL:FlxCamera;
+	var viewR:FlxCamera;
 	var overlayCam:FlxCamera;
 	var hud:FlxText;
 	var safeFrame:FlxSprite;
 	var thirds:FlxSprite;
+	var splitDiv:FlxSprite;
+	var splitLblA:FlxText;
+	var splitLblB:FlxText;
+	var splitShown:Bool = false;
 	var statusText:FlxText;
 	var timeText:FlxText;
 
@@ -330,6 +345,14 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var stAngle:PsychUINumericStepper;
 	var ddEase:PsychUIDropDownMenu;
 	var ddFocus:PsychUIDropDownMenu;
+	var stSX1:PsychUINumericStepper;
+	var stSY1:PsychUINumericStepper;
+	var stSX2:PsychUINumericStepper;
+	var stSY2:PsychUINumericStepper;
+	var ddSF1:PsychUIDropDownMenu;
+	var ddSF2:PsychUIDropDownMenu;
+	var splitInfo:FlxText;
+	var btnSplitTog:CamBtn;
 	var easeSpr:FlxSprite;
 	var chartInfo:FlxText;
 	var loading:Bool = false;
@@ -342,7 +365,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var klY:Float = 0;
 	var klStartOff:Int = 0;
 
-	var menuNames:Array<String> = ['File', 'Edit', 'View', 'Playback', 'Tools', 'Help'];
+	var menuNames:Array<String> = ['File', 'Edit', 'View', 'Playback', 'Tools', 'Split', 'Help'];
 	var menuX:Array<Float> = [];
 	var openMenu:Int = -1;
 	var dropItems:Array<CamMenuItem> = [];
@@ -361,6 +384,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	var scrubbing:Bool = false;
 	var panning:Bool = false;
 	var panMoved:Bool = false;
+	var panPart:Int = 0;
 	var lastClick:Float = 0;
 	var pending:Bool = false;
 	var pendingReason:String = '';
@@ -400,6 +424,16 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		viewCam.bgColor = 0xFF000000;
 		FlxG.cameras.add(viewCam, false);
 
+		viewL = new FlxCamera(PX, PY, HALF_W, PH);
+		viewL.bgColor = 0xFF000000;
+		viewL.visible = false;
+		FlxG.cameras.add(viewL, false);
+
+		viewR = new FlxCamera(PX + PW - HALF_W, PY, HALF_W, PH);
+		viewR.bgColor = 0xFF000000;
+		viewR.visible = false;
+		FlxG.cameras.add(viewR, false);
+
 		overlayCam = new FlxCamera(0, 0, FlxG.width, FlxG.height);
 		overlayCam.bgColor = 0x00000000;
 		FlxG.cameras.add(overlayCam, false);
@@ -420,7 +454,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		statusText.setFormat(Paths.font('vcr.ttf'), 12, FlxColor.WHITE, LEFT);
 		add(statusText);
 		if (touchMode) setStatus('Tap File > Open Chart  |  pinch: zoom  |  drag the video: move the camera  |  use the toolbar under the timeline');
-		else setStatus('Open a Psych chart: File > Open Chart  |  SPACE play  |  K add keyframe  |  drag the video to move the camera');
+		else setStatus('Open a Psych chart: File > Open Chart  |  SPACE play  |  K add keyframe  |  S / E split camera  |  drag the video to move the camera');
 
 		buildMenuBar();
 		buildPopup();
@@ -450,6 +484,55 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		o.cameras = [overlayCam];
 		add(o);
 		return o;
+	}
+
+	function setCams(o:FlxBasic, cams:Array<FlxCamera>)
+	{
+		if (o == null) return;
+		o.cameras = cams;
+		if (Std.isOfType(o, FlxGroup))
+			for (m in cast(o, FlxGroup).members)
+				setCams(m, cams);
+	}
+
+	function syncWorldCams()
+	{
+		var cams:Array<FlxCamera> = [viewCam, viewL, viewR];
+		setCams(worldGrid, cams);
+		setCams(worldLayer, cams);
+		for (o in stageObjs)
+			setCams(o, cams);
+	}
+
+	function setSplitView(sp:Bool)
+	{
+		splitShown = sp;
+		viewCam.visible = !sp;
+		viewL.visible = sp;
+		viewR.visible = sp;
+		splitDiv.visible = sp;
+		splitLblA.visible = sp;
+		splitLblB.visible = sp;
+	}
+
+	function activeKey():CamKey
+	{
+		var r:CamKey = null;
+		for (k in keys)
+		{
+			if (k.t <= curTime + 0.0001) r = k;
+			else break;
+		}
+		return r;
+	}
+
+	function updateSplitLabels()
+	{
+		var k:CamKey = activeKey();
+		var a:String = 'PART 1 - ' + (k == null ? 'BF' : k.focus.toUpperCase());
+		var b:String = 'PART 2 - ' + (k == null ? 'DAD' : k.focus2.toUpperCase());
+		if (splitLblA.text != a) splitLblA.text = a;
+		if (splitLblB.text != b) splitLblB.text = b;
 	}
 
 	function buildWorld()
@@ -488,6 +571,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		makeChar('BF', bfPos, 0xFF00C8FF);
 		for (n in ['GF', 'DAD', 'BF'])
 			worldLayer.add(charGroups.get(n));
+		syncWorldCams();
 	}
 
 	function makeChar(name:String, pos:Array<Float>, color:Int)
@@ -583,7 +667,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		placeFallback('BF', bfPos);
 
 		stageZoom = 1;
-		defView = {x: 640, y: 360, zoom: 1, angle: 0};
+		defView = {x: 640, y: 360, zoom: 1, angle: 0, split: false, x2: 640, y2: 360};
 		worldGrid.visible = true;
 		for (n in ['GF', 'DAD', 'BF'])
 			worldLayer.add(charGroups.get(n));
@@ -1244,8 +1328,17 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		for (o in mem.concat(front))
 			worldLayer.add(o);
 		worldGrid.visible = count == 0;
+		syncWorldCams();
 
-		defView = {x: (bfPos[0] + dadPos[0]) / 2, y: (bfPos[1] + dadPos[1]) / 2, zoom: stageZoom, angle: 0};
+		defView = {
+			x: (bfPos[0] + dadPos[0]) / 2,
+			y: (bfPos[1] + dadPos[1]) / 2,
+			zoom: stageZoom,
+			angle: 0,
+			split: false,
+			x2: (bfPos[0] + dadPos[0]) / 2,
+			y2: (bfPos[1] + dadPos[1]) / 2
+		};
 		var extra:String = '';
 		if (luaLog.length > 0) extra += '\nLua: ' + luaLog.slice(0, 3).join(' | ');
 		if (luaInfo != '') extra += '\n' + luaInfo;
@@ -1771,6 +1864,23 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	function snapT(t:Float):Float
 		return snapBeats ? nearestBeat(t) : t;
 
+	function newKey(t:Float, x:Float, y:Float, zoom:Float, angle:Float, ease:String, focus:String):CamKey
+	{
+		return {
+			t: t,
+			x: x,
+			y: y,
+			zoom: zoom,
+			angle: angle,
+			ease: ease,
+			focus: focus,
+			split: false,
+			focus2: 'dad',
+			x2: 0,
+			y2: 0
+		};
+	}
+
 	function generateFromNotes()
 	{
 		if (noteMarks.length == 0)
@@ -1790,15 +1900,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			lastWho = m.who;
 			lastKeyT = m.t;
 			if (findKeyNear(m.t, 0.05) >= 0) continue;
-			keys.push({
-				t: r2(m.t),
-				x: 0,
-				y: 0,
-				zoom: 1,
-				angle: 0,
-				ease: 'quadOut',
-				focus: focus[m.who]
-			});
+			keys.push(newKey(r2(m.t), 0, 0, 1, 0, 'quadOut', focus[m.who]));
 			added++;
 		}
 		sortKeys();
@@ -1837,6 +1939,20 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		thirds.dirty = true;
 		thirds.visible = false;
 		ov(thirds);
+
+		splitDiv = new FlxSprite(PX + HALF_W, PY).makeGraphic(PW - HALF_W * 2, PH, SPLIT_COL);
+		splitDiv.visible = false;
+		ov(splitDiv);
+
+		splitLblA = new FlxText(PX + 6, PY + PH - 22, HALF_W - 12, '', 12);
+		splitLblA.setFormat(Paths.font('vcr.ttf'), 12, FlxColor.WHITE, LEFT, OUTLINE, FlxColor.BLACK);
+		splitLblA.visible = false;
+		ov(splitLblA);
+
+		splitLblB = new FlxText(PX + PW - HALF_W + 6, PY + PH - 22, HALF_W - 12, '', 12);
+		splitLblB.setFormat(Paths.font('vcr.ttf'), 12, FlxColor.WHITE, LEFT, OUTLINE, FlxColor.BLACK);
+		splitLblB.visible = false;
+		ov(splitLblB);
 
 		hud = new FlxText(PX + 8, PY + 6, PW - 16, '', 14);
 		hud.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT, OUTLINE, FlxColor.BLACK);
@@ -1982,13 +2098,30 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 		for (i in 0...keys.length)
 		{
+			if (!keys[i].split) continue;
+			var endT:Float = i + 1 < keys.length ? keys[i + 1].t : songLen;
+			fill(tx(keys[i].t), KEY_Y + KEY_H - 6, (endT - keys[i].t) * tlPps, 4, SPLIT_COL);
+		}
+
+		for (i in 0...keys.length)
+		{
 			var k:CamKey = keys[i];
 			var x:Float = tx(k.t);
 			if (x < -10 || x > tlW + 10) continue;
 			fill(x, CURVE_Y, 1, TL_H - CURVE_Y, i == sel ? 0x88FFFF00 : 0x33FFFFFF);
 			var cy:Float = KEY_Y + KEY_H / 2;
 			if (i == sel) fill(x - 8, cy - 8, 17, 17, 0xFFFFFF00);
-			fill(x - 6, cy - 6, 13, 13, focusColor(k.focus));
+			if (k.split)
+			{
+				fill(x - 6, cy - 6, 6, 13, focusColor(k.focus));
+				fill(x + 1, cy - 6, 6, 13, focusColor(k.focus2));
+				fill(x, cy - 6, 1, 13, 0xFF000000);
+			}
+			else
+			{
+				fill(x - 6, cy - 6, 13, 13, focusColor(k.focus));
+				if (i > 0 && keys[i - 1].split) fill(x - 6, cy + 7, 13, 3, SPLIT_COL);
+			}
 		}
 
 		tl.dirty = true;
@@ -2043,7 +2176,16 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	function rk(k:CamKey):CamValue
 	{
 		var b:Array<Float> = focusBase(k.focus);
-		return {x: b[0] + k.x, y: b[1] + k.y, zoom: k.zoom, angle: k.angle};
+		var b2:Array<Float> = focusBase(k.focus2);
+		return {
+			x: b[0] + k.x,
+			y: b[1] + k.y,
+			zoom: k.zoom,
+			angle: k.angle,
+			split: k.split,
+			x2: b2[0] + k.x2,
+			y2: b2[1] + k.y2
+		};
 	}
 
 	function easeOf(name:String):Float->Float
@@ -2091,8 +2233,10 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			var d:Dynamic = item;
 			var e:String = d.ease == null ? 'linear' : Std.string(d.ease);
 			var f:String = d.focus == null ? 'free' : Std.string(d.focus);
+			var f2:String = d.focus2 == null ? 'dad' : Std.string(d.focus2);
 			if (EASES.indexOf(e) < 0) e = 'linear';
 			if (FOCUS.indexOf(f) < 0) f = 'free';
+			if (FOCUS.indexOf(f2) < 0) f2 = 'dad';
 			out.push({
 				t: nz(d.t, 0),
 				x: nz(d.x, 0),
@@ -2100,7 +2244,11 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 				zoom: Math.max(0.1, nz(d.zoom, 1)),
 				angle: nz(d.angle, 0),
 				ease: e,
-				focus: f
+				focus: f,
+				split: d.split == true,
+				focus2: f2,
+				x2: nz(d.x2, 0),
+				y2: nz(d.y2, 0)
 			});
 		}
 		keys = out;
@@ -2109,7 +2257,15 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function evalAt(t:Float):CamValue
 	{
-		if (keys.length == 0) return {x: defView.x, y: defView.y, zoom: defView.zoom, angle: 0};
+		if (keys.length == 0) return {
+			x: defView.x,
+			y: defView.y,
+			zoom: defView.zoom,
+			angle: 0,
+			split: false,
+			x2: defView.x,
+			y2: defView.y
+		};
 		if (t <= keys[0].t) return rk(keys[0]);
 		var last:CamKey = keys[keys.length - 1];
 		if (t >= last.t) return rk(last);
@@ -2121,28 +2277,49 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		var b:CamKey = keys[i + 1];
 		if (b.ease == 'CUT') return rk(a);
 
-		var span:Float = Math.max(0.0001, b.t - a.t);
-		var p:Float = easeOf(b.ease)((t - a.t) / span);
 		var ra:CamValue = rk(a);
 		var rb:CamValue = rk(b);
+		if (ra.split != rb.split) return ra;
+
+		var span:Float = Math.max(0.0001, b.t - a.t);
+		var p:Float = easeOf(b.ease)((t - a.t) / span);
 		return {
 			x: ra.x + (rb.x - ra.x) * p,
 			y: ra.y + (rb.y - ra.y) * p,
 			zoom: ra.zoom + (rb.zoom - ra.zoom) * p,
-			angle: ra.angle + (rb.angle - ra.angle) * p
+			angle: ra.angle + (rb.angle - ra.angle) * p,
+			split: ra.split,
+			x2: ra.x2 + (rb.x2 - ra.x2) * p,
+			y2: ra.y2 + (rb.y2 - ra.y2) * p
 		};
 	}
 
 	function applyCamera()
 	{
-		if (viewCam == null || viewCam.scroll == null || hud == null || safeFrame == null) return;
+		if (viewCam == null || viewCam.scroll == null || viewL == null || viewR == null || hud == null || safeFrame == null) return;
 		var v:CamValue = evalAt(curTime);
-		viewCam.scroll.set(v.x - PW / 2, v.y - PH / 2);
-		viewCam.zoom = Math.max(0.05, 0.5 * v.zoom);
-		viewCam.angle = v.angle;
+		if (v.split != splitShown) setSplitView(v.split);
+		var z:Float = Math.max(0.05, 0.5 * v.zoom);
+		if (v.split)
+		{
+			viewL.scroll.set(v.x - viewL.width / 2, v.y - PH / 2);
+			viewR.scroll.set(v.x2 - viewR.width / 2, v.y2 - PH / 2);
+			viewL.zoom = z;
+			viewR.zoom = z;
+			viewL.angle = v.angle;
+			viewR.angle = v.angle;
+			updateSplitLabels();
+		}
+		else
+		{
+			viewCam.scroll.set(v.x - PW / 2, v.y - PH / 2);
+			viewCam.zoom = z;
+			viewCam.angle = v.angle;
+		}
 
 		hud.text = fmt(curTime) + (playing ? '  PLAY' : '  PAUSE') + '   x:' + Std.int(v.x) + ' y:' + Std.int(v.y) + '  zoom:' + r2(v.zoom) + '  angle:'
-			+ r2(v.angle) + (sel >= 0 && sel < keys.length ? '   key ' + (sel + 1) + '/' + keys.length : '') + '\n' + hudAnims()
+			+ r2(v.angle) + (v.split ? '  SPLIT p2:' + Std.int(v.x2) + ',' + Std.int(v.y2) : '')
+			+ (keys.length > 0 ? '   key ' + (sel >= 0 && sel < keys.length ? Std.string(sel + 1) : '-') + '/' + keys.length : '') + '\n' + hudAnims()
 			+ (keys.length == 0 ? '\nNo keyframes yet - drag the video or press K' : '');
 		safeFrame.visible = showSafe;
 		thirds.visible = showThirds;
@@ -2171,11 +2348,15 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			zoom: k.zoom,
 			angle: k.angle,
 			ease: k.ease,
-			focus: k.focus
+			focus: k.focus,
+			split: k.split,
+			focus2: k.focus2,
+			x2: k.x2,
+			y2: k.y2
 		};
 	}
 
-	function addKeyAt(t:Float, immediate:Bool = true):Int
+	function addKeyAt(t:Float, immediate:Bool = true, doSnap:Bool = true):Int
 	{
 		var existing:Int = findKeyNear(t);
 		if (existing >= 0)
@@ -2183,7 +2364,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			selectKey(existing);
 			return existing;
 		}
-		snap();
+		if (doSnap) snap();
 		var v:CamValue = evalAt(t);
 		var k:CamKey = {
 			t: r2(t),
@@ -2192,7 +2373,11 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			zoom: r2(v.zoom),
 			angle: r2(v.angle),
 			ease: 'linear',
-			focus: 'free'
+			focus: 'free',
+			split: v.split,
+			focus2: v.split ? 'free' : 'dad',
+			x2: v.split ? r2(v.x2) : 0,
+			y2: v.split ? r2(v.y2) : 0
 		};
 		keys.push(k);
 		sel = keys.length - 1;
@@ -2200,6 +2385,108 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		loadInspector();
 		changed('Keyframe added at ' + fmt(k.t), immediate);
 		return sel;
+	}
+
+	function splitCamera()
+	{
+		if (evalAt(curTime).split)
+		{
+			setStatus('Camera is already split here');
+			return;
+		}
+		snap();
+		var i:Int = addKeyAt(curTime, false, false);
+		var k:CamKey = keys[i];
+		k.split = true;
+		k.focus = 'bf';
+		k.x = 0;
+		k.y = 0;
+		k.focus2 = 'dad';
+		k.x2 = 0;
+		k.y2 = 0;
+		loadInspector();
+		changed('Split camera at ' + fmt(k.t), true);
+	}
+
+	function endSplitCamera()
+	{
+		var v:CamValue = evalAt(curTime);
+		if (!v.split)
+		{
+			setStatus('Camera is not split here');
+			return;
+		}
+		snap();
+		var i:Int = addKeyAt(curTime, false, false);
+		var k:CamKey = keys[i];
+		k.split = false;
+		k.focus = 'free';
+		k.x = r2((v.x + v.x2) / 2);
+		k.y = r2((v.y + v.y2) / 2);
+		k.ease = 'CUT';
+		loadInspector();
+		changed('End split camera at ' + fmt(k.t), true);
+	}
+
+	function toggleSplitSel()
+	{
+		if (sel < 0 || sel >= keys.length)
+		{
+			setStatus('Select a keyframe first');
+			return;
+		}
+		snap();
+		var k:CamKey = keys[sel];
+		k.split = !k.split;
+		if (k.split)
+		{
+			k.focus2 = 'dad';
+			k.x2 = 0;
+			k.y2 = 0;
+		}
+		loadInspector();
+		changed((k.split ? 'Split enabled at ' : 'Split ended at ') + fmt(k.t), true);
+	}
+
+	function swapParts()
+	{
+		if (sel < 0 || sel >= keys.length || !keys[sel].split)
+		{
+			setStatus('Select a split keyframe first');
+			return;
+		}
+		snap();
+		var k:CamKey = keys[sel];
+		var f:String = k.focus;
+		var x:Float = k.x;
+		var y:Float = k.y;
+		k.focus = k.focus2;
+		k.x = k.x2;
+		k.y = k.y2;
+		k.focus2 = f;
+		k.x2 = x;
+		k.y2 = y;
+		loadInspector();
+		changed('Split parts swapped at ' + fmt(k.t), true);
+	}
+
+	function setParts(f1:String, f2:String)
+	{
+		if (sel < 0 || sel >= keys.length || !keys[sel].split)
+		{
+			setStatus('Select a split keyframe first');
+			return;
+		}
+		snap();
+		var k:CamKey = keys[sel];
+		k.focus = f1;
+		k.focus2 = f2;
+		k.x = 0;
+		k.y = 0;
+		k.x2 = 0;
+		k.y2 = 0;
+		loadInspector();
+		changed('Split parts set to ' + f1 + ' | ' + f2, true);
 	}
 
 	function duplicateSel()
@@ -2282,15 +2569,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			if (f == last) continue;
 			last = f;
 			if (findKeyNear(s.start, 0.05) >= 0) continue;
-			keys.push({
-				t: r2(s.start),
-				x: 0,
-				y: 0,
-				zoom: 1,
-				angle: 0,
-				ease: 'quadOut',
-				focus: f
-			});
+			keys.push(newKey(r2(s.start), 0, 0, 1, 0, 'quadOut', f));
 			added++;
 		}
 		sortKeys();
@@ -2381,6 +2660,15 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		k.y = r2(defView.y);
 		k.zoom = r2(defView.zoom);
 		k.angle = 0;
+		if (k.split)
+		{
+			k.focus = 'bf';
+			k.x = 0;
+			k.y = 0;
+			k.focus2 = 'dad';
+			k.x2 = 0;
+			k.y2 = 0;
+		}
 		loadInspector();
 		changed('Keyframe reset to the stage view', true);
 	}
@@ -2524,7 +2812,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 	function buildInspector()
 	{
-		uiBox = new PsychUIBox(PX + PW + 30, PY - 4, FlxG.width - (PX + PW + 30) - 20, 368, ['Keyframe', 'Keys', 'Chart']);
+		uiBox = new PsychUIBox(PX + PW + 30, PY - 4, FlxG.width - (PX + PW + 30) - 20, 368, ['Keyframe', 'Split', 'Keys', 'Chart']);
 		uiBox.scrollFactor.set();
 		var tab = uiBox.getTab('Keyframe').menu;
 
@@ -2585,8 +2873,60 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		tab.add(ddEase);
 		tab.add(ddFocus);
 
+		var spt = uiBox.getTab('Split').menu;
+		splitInfo = new FlxText(10, 8, 540, '', 12);
+		spt.add(splitInfo);
+		spt.add(new CamBtn(10, 44, 'Split @ playhead', splitCamera, 150, 26, 0xFF6A3AA0));
+		spt.add(new CamBtn(166, 44, 'End split @ playhead', endSplitCamera, 180, 26, 0xFF6A3AA0));
+		btnSplitTog = new CamBtn(352, 44, 'Toggle on key', toggleSplitSel, 130, 26, 0xFF6A3AA0);
+		spt.add(btnSplitTog);
+
+		var sh1:FlxText = new FlxText(10, 88, 0, 'PART 1 - first half (BF)');
+		sh1.color = 0xFF00C8FF;
+		spt.add(sh1);
+		var sh2:FlxText = new FlxText(300, 88, 0, 'PART 2 - second half (Dad)');
+		sh2.color = 0xFFFF4060;
+		spt.add(sh2);
+
+		spt.add(new FlxText(10, 106, 0, 'Focus'));
+		spt.add(new FlxText(300, 106, 0, 'Focus'));
+
+		spt.add(new FlxText(10, 166, 0, 'X'));
+		stSX1 = new PsychUINumericStepper(10, 182, 10, 0, -9999, 9999, 1);
+		spt.add(stSX1);
+		spt.add(new FlxText(150, 166, 0, 'Y'));
+		stSY1 = new PsychUINumericStepper(150, 182, 10, 0, -9999, 9999, 1);
+		spt.add(stSY1);
+		spt.add(new FlxText(300, 166, 0, 'X'));
+		stSX2 = new PsychUINumericStepper(300, 182, 10, 0, -9999, 9999, 1);
+		spt.add(stSX2);
+		spt.add(new FlxText(440, 166, 0, 'Y'));
+		stSY2 = new PsychUINumericStepper(440, 182, 10, 0, -9999, 9999, 1);
+		spt.add(stSY2);
+
+		spt.add(new CamBtn(10, 226, 'Swap parts', swapParts, 120, 26));
+		spt.add(new CamBtn(136, 226, 'BF | Dad', function() setParts('bf', 'dad'), 84, 26));
+		spt.add(new CamBtn(226, 226, 'Dad | BF', function() setParts('dad', 'bf'), 84, 26));
+		spt.add(new CamBtn(316, 226, 'BF | GF', function() setParts('bf', 'gf'), 84, 26));
+		spt.add(new CamBtn(406, 226, 'GF | Dad', function() setParts('gf', 'dad'), 84, 26));
+
+		var sh3:FlxText = new FlxText(10, 268, 540, 'Part 1 = left half, part 2 = right half. Zoom and angle are shared.', 11);
+		sh3.color = 0xFF8080A0;
+		spt.add(sh3);
+		var sh4:FlxText = new FlxText(10, 286, 540, 'Drag the left or right half of the video to move each part.', 11);
+		sh4.color = 0xFF8080A0;
+		spt.add(sh4);
+		var sh5:FlxText = new FlxText(10, 304, 540, 'Keys: S = split camera, E = end split camera.', 11);
+		sh5.color = 0xFF8080A0;
+		spt.add(sh5);
+
+		ddSF1 = new PsychUIDropDownMenu(10, 122, FOCUS, function(i:Int, l:String) {}, 130);
+		ddSF2 = new PsychUIDropDownMenu(300, 122, FOCUS, function(i:Int, l:String) {}, 130);
+		spt.add(ddSF1);
+		spt.add(ddSF2);
+
 		var kt = uiBox.getTab('Keys').menu;
-		var kh:FlxText = new FlxText(10, 8, 540, ' #   Time     Focus Ease        Zoom   Angle', 12);
+		var kh:FlxText = new FlxText(10, 8, 540, ' #   Time     Focus Ease        Zoom   Angle  Split', 12);
 		kh.setFormat(Paths.font('vcr.ttf'), 12, 0xFF8080A0, LEFT);
 		kt.add(kh);
 		keyHL = new FlxSprite(6, KL_Y0).makeGraphic(Std.int(uiBox.bg.width) - 12, KL_ROW_H - 2, 0x66FFFF00);
@@ -2622,6 +2962,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		}
 
 		add(uiBox);
+		fillSplitTab(null);
 	}
 
 	function drawEase(name:String)
@@ -2649,7 +2990,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	{
 		var k:CamKey = keys[i];
 		return StringTools.rpad(Std.string(i + 1), ' ', 4) + StringTools.rpad(fmt(k.t), ' ', 9) + StringTools.rpad(k.focus, ' ', 6)
-			+ StringTools.rpad(k.ease, ' ', 12) + StringTools.rpad(Std.string(r2(k.zoom)), ' ', 7) + r2(k.angle);
+			+ StringTools.rpad(k.ease, ' ', 12) + StringTools.rpad(Std.string(r2(k.zoom)), ' ', 7) + r2(k.angle)
+			+ (k.split ? '  SPLIT ' + k.focus + '|' + k.focus2 : '');
 	}
 
 	function refreshKeyList(follow:Bool)
@@ -2745,25 +3087,54 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		k.y = r2(v.y);
 		k.zoom = r2(v.zoom);
 		k.angle = r2(v.angle);
+		if (k.split && v.split)
+		{
+			k.focus2 = 'free';
+			k.x2 = r2(v.x2);
+			k.y2 = r2(v.y2);
+		}
 		loadInspector();
 		changed('Keyframe values replaced by current view', true);
+	}
+
+	function fillKeyTab(k:CamKey)
+	{
+		if (k == null) return;
+		stTime.value = k.t;
+		stX.value = k.x;
+		stY.value = k.y;
+		stZoom.value = k.zoom;
+		stAngle.value = k.angle;
+		ddEase.selectedLabel = k.ease;
+		ddFocus.selectedLabel = k.focus;
+		drawEase(k.ease);
+	}
+
+	function fillSplitTab(k:CamKey)
+	{
+		if (splitInfo == null || stSX1 == null || ddSF2 == null || btnSplitTog == null) return;
+		if (k == null)
+		{
+			splitInfo.text = 'No keyframe selected.\nUse "Split @ playhead" to start a split camera.';
+			btnSplitTog.toggled = false;
+			return;
+		}
+		stSX1.value = k.x;
+		stSY1.value = k.y;
+		stSX2.value = k.x2;
+		stSY2.value = k.y2;
+		ddSF1.selectedLabel = k.focus;
+		ddSF2.selectedLabel = k.focus2;
+		btnSplitTog.toggled = k.split;
+		splitInfo.text = 'Selected key ' + (sel + 1) + ' @ ' + fmt(k.t) + ':\n' + (k.split ? 'SPLIT ON (two cameras)' : 'split off (single camera)');
 	}
 
 	function loadInspector()
 	{
 		loading = true;
 		var k:CamKey = sel >= 0 && sel < keys.length ? keys[sel] : null;
-		if (k != null)
-		{
-			stTime.value = k.t;
-			stX.value = k.x;
-			stY.value = k.y;
-			stZoom.value = k.zoom;
-			stAngle.value = k.angle;
-			ddEase.selectedLabel = k.ease;
-			ddFocus.selectedLabel = k.focus;
-			drawEase(k.ease);
-		}
+		fillKeyTab(k);
+		fillSplitTab(k);
 		loading = false;
 		tlDirty = true;
 	}
@@ -2771,7 +3142,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	public function UIEvent(id:String, sender:Dynamic)
 	{
 		if (loading || sel < 0 || sel >= keys.length) return;
-		if (sender != stTime && sender != stX && sender != stY && sender != stZoom && sender != stAngle && sender != ddEase && sender != ddFocus) return;
+		var fromSplit:Bool = sender == stSX1 || sender == stSY1 || sender == stSX2 || sender == stSY2 || sender == ddSF1 || sender == ddSF2;
+		if (!fromSplit && sender != stTime && sender != stX && sender != stY && sender != stZoom && sender != stAngle && sender != ddEase && sender != ddFocus) return;
 
 		if (!editSnapped)
 		{
@@ -2780,15 +3152,33 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		}
 
 		var k:CamKey = keys[sel];
-		k.t = stTime.value;
-		k.x = stX.value;
-		k.y = stY.value;
-		k.zoom = Math.max(0.1, stZoom.value);
-		k.angle = stAngle.value;
-		if (ddEase.selectedLabel != null) k.ease = ddEase.selectedLabel;
-		if (ddFocus.selectedLabel != null) k.focus = ddFocus.selectedLabel;
+		if (fromSplit)
+		{
+			k.x = stSX1.value;
+			k.y = stSY1.value;
+			k.x2 = stSX2.value;
+			k.y2 = stSY2.value;
+			if (ddSF1.selectedLabel != null) k.focus = ddSF1.selectedLabel;
+			if (ddSF2.selectedLabel != null) k.focus2 = ddSF2.selectedLabel;
+		}
+		else
+		{
+			k.t = stTime.value;
+			k.x = stX.value;
+			k.y = stY.value;
+			k.zoom = Math.max(0.1, stZoom.value);
+			k.angle = stAngle.value;
+			if (ddEase.selectedLabel != null) k.ease = ddEase.selectedLabel;
+			if (ddFocus.selectedLabel != null) k.focus = ddFocus.selectedLabel;
+		}
 		drawEase(k.ease);
 		sortKeys();
+
+		loading = true;
+		if (fromSplit) fillKeyTab(k);
+		else fillSplitTab(k);
+		loading = false;
+
 		changed('Keyframe at ' + fmt(k.t) + ' edited', false);
 	}
 
@@ -2813,6 +3203,9 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		for (s in specs)
 			transportGroup.add(new CamBtn(TLX + s.x, y, s.l, s.cb, s.w, BTN_H));
 
+		transportGroup.add(new CamBtn(TLX + 856, y, 'Split', splitCamera, 54, BTN_H, 0xFF6A3AA0));
+		transportGroup.add(new CamBtn(TLX + 914, y, 'End Split', endSplitCamera, 96, BTN_H, 0xFF6A3AA0));
+
 		var sx:Array<Int> = [168, 220, 264];
 		var sw:Array<Int> = [48, 40, 48];
 		var sl:Array<String> = ['0.5x', '1x', '1.5x'];
@@ -2826,8 +3219,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		}
 		add(transportGroup);
 
-		timeText = new FlxText(TLX + 862, y + 6, 380, '', 14);
-		timeText.setFormat(Paths.font('vcr.ttf'), 14, FlxColor.WHITE, LEFT);
+		timeText = new FlxText(TLX + 1016, y + 6, 224, '', 13);
+		timeText.setFormat(Paths.font('vcr.ttf'), 13, FlxColor.WHITE, LEFT);
 		add(timeText);
 	}
 
@@ -3188,7 +3581,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 	}
 
 	function serialize():String
-		return Json.stringify({version: 1, song: chartName, bpm: bpm, keyframes: keys}, null, '\t');
+		return Json.stringify({version: 2, song: chartName, bpm: bpm, keyframes: keys}, null, '\t');
 
 	function deserialize(raw:String)
 	{
@@ -3205,7 +3598,11 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 				zoom: k.zoom == null ? 1 : k.zoom,
 				angle: k.angle == null ? 0 : k.angle,
 				ease: k.ease == null ? 'linear' : k.ease,
-				focus: k.focus == null ? 'free' : k.focus
+				focus: k.focus == null ? 'free' : k.focus,
+				split: k.split == true,
+				focus2: k.focus2 == null ? 'dad' : k.focus2,
+				x2: k.x2 == null ? 0 : k.x2,
+				y2: k.y2 == null ? 0 : k.y2
 			});
 		snap();
 		keys = out;
@@ -3239,7 +3636,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		l.push('local keys = {');
 		for (k in keys)
 			l.push("    {t = " + Std.int(k.t * 1000) + ", x = " + k.x + ", y = " + k.y + ", zoom = " + k.zoom + ", angle = " + k.angle + ", ease = '" + k.ease
-				+ "', focus = '" + k.focus + "'},");
+				+ "', focus = '" + k.focus + "', split = " + k.split + ", focus2 = '" + k.focus2 + "', x2 = " + k.x2 + ", y2 = " + k.y2 + "},");
 		l.push('}');
 		l.push('');
 		l.push('local eases = {');
@@ -3285,6 +3682,54 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		l.push('    return k.x, k.y');
 		l.push('end');
 		l.push('');
+		l.push('local function resolve2(k)');
+		l.push("    if k.focus2 == 'bf' then return getMidpointX('boyfriend') + k.x2, getMidpointY('boyfriend') + k.y2 end");
+		l.push("    if k.focus2 == 'dad' then return getMidpointX('dad') + k.x2, getMidpointY('dad') + k.y2 end");
+		l.push("    if k.focus2 == 'gf' then return getMidpointX('gf') + k.x2, getMidpointY('gf') + k.y2 end");
+		l.push('    return k.x2, k.y2');
+		l.push('end');
+		l.push('');
+		l.push('local splitOn = false');
+		l.push('');
+		l.push('local function splitStart()');
+		l.push('    if splitOn then return end');
+		l.push('    splitOn = true');
+		l.push('    runHaxeCode([[');
+		l.push('        var w = Std.int(FlxG.width / 2);');
+		l.push('        var a = new FlxCamera(0, 0, w, FlxG.height);');
+		l.push('        var b = new FlxCamera(w, 0, FlxG.width - w, FlxG.height);');
+		l.push('        a.bgColor = 0xFF000000;');
+		l.push('        b.bgColor = 0xFF000000;');
+		l.push('        FlxG.cameras.remove(game.camHUD, false);');
+		l.push('        FlxG.cameras.remove(game.camOther, false);');
+		l.push('        FlxG.cameras.add(a, false);');
+		l.push('        FlxG.cameras.add(b, false);');
+		l.push('        FlxG.cameras.add(game.camHUD, false);');
+		l.push('        FlxG.cameras.add(game.camOther, false);');
+		l.push('        FlxG.cameras.setDefaultDrawTarget(a, true);');
+		l.push('        FlxG.cameras.setDefaultDrawTarget(b, true);');
+		l.push('        game.camGame.visible = false;');
+		l.push("        game.variables.set('camSplitA', a);");
+		l.push("        game.variables.set('camSplitB', b);");
+		l.push('    ]])');
+		l.push('end');
+		l.push('');
+		l.push('local function splitEnd()');
+		l.push('    if not splitOn then return end');
+		l.push('    splitOn = false');
+		l.push('    runHaxeCode([[');
+		l.push("        var a = game.variables.get('camSplitA');");
+		l.push("        var b = game.variables.get('camSplitB');");
+		l.push('        FlxG.cameras.setDefaultDrawTarget(a, false);');
+		l.push('        FlxG.cameras.setDefaultDrawTarget(b, false);');
+		l.push('        FlxG.cameras.remove(a, true);');
+		l.push('        FlxG.cameras.remove(b, true);');
+		l.push("        game.variables.remove('camSplitA');");
+		l.push("        game.variables.remove('camSplitB');");
+		l.push('        game.camGame.visible = true;');
+		l.push('    ]])');
+		l.push('end');
+		l.push('');
 		l.push('function onUpdatePost(elapsed)');
 		l.push('    local pos = getSongPosition()');
 		l.push('    if pos < keys[1].t then return end');
@@ -3293,16 +3738,29 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		l.push('        if pos >= keys[i].t and pos < keys[i + 1].t then a, b = keys[i], keys[i + 1] break end');
 		l.push('    end');
 		l.push('    local x, y = resolve(a)');
+		l.push('    local x2, y2 = resolve2(a)');
 		l.push('    local z, r = a.zoom, a.angle');
-		l.push("    if b ~= nil and b.ease ~= 'CUT' then");
+		l.push("    if b ~= nil and b.ease ~= 'CUT' and b.split == a.split then");
 		l.push('        local p = ease(b.ease, (pos - a.t) / (b.t - a.t))');
 		l.push('        local bx, by = resolve(b)');
+		l.push('        local bx2, by2 = resolve2(b)');
 		l.push('        x = x + (bx - x) * p  y = y + (by - y) * p');
+		l.push('        x2 = x2 + (bx2 - x2) * p  y2 = y2 + (by2 - y2) * p');
 		l.push('        z = z + (b.zoom - z) * p  r = r + (b.angle - r) * p');
 		l.push('    end');
 		l.push("    setProperty('isCameraOnForcedPos', true)");
 		l.push("    setProperty('camFollow.x', x)  setProperty('camFollow.y', y)");
 		l.push("    setProperty('defaultCamZoom', z)  setProperty('camGame.angle', r)");
+		l.push('    if a.split then');
+		l.push('        splitStart()');
+		l.push('        local hw = screenWidth / 2');
+		l.push("        setProperty('camSplitA.scroll.x', x - hw / 2)  setProperty('camSplitA.scroll.y', y - screenHeight / 2)");
+		l.push("        setProperty('camSplitB.scroll.x', x2 - hw / 2)  setProperty('camSplitB.scroll.y', y2 - screenHeight / 2)");
+		l.push("        setProperty('camSplitA.zoom', z)  setProperty('camSplitB.zoom', z)");
+		l.push("        setProperty('camSplitA.angle', r)  setProperty('camSplitB.angle', r)");
+		l.push('    else');
+		l.push('        splitEnd()');
+		l.push('    end');
 		l.push('end');
 
 		var name:String = (chartName != '' ? chartName : 'camera') + '-camera.lua';
@@ -3435,15 +3893,28 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 					{label: 'Selected: free (keep view)', cb: function() retargetSel('free')},
 					{label: 'Selected: reset to stage view', cb: resetSelView}
 				];
+			case 5:
+				[
+					{label: 'Split camera        S', cb: splitCamera},
+					{label: 'End split camera    E', cb: endSplitCamera},
+					{label: 'Toggle split on selected', cb: toggleSplitSel},
+					{label: 'Swap parts (selected)', cb: swapParts},
+					{label: 'Parts: BF | Dad', cb: function() setParts('bf', 'dad')},
+					{label: 'Parts: Dad | BF', cb: function() setParts('dad', 'bf')},
+					{label: 'Parts: BF | GF', cb: function() setParts('bf', 'gf')},
+					{label: 'Parts: GF | Dad', cb: function() setParts('gf', 'dad')}
+				];
 			default:
 				[
 					{label: 'Drag video: move camera (creates keyframe)', cb: function() {}},
+					{label: 'Split view: drag left/right half = part 1/2', cb: function() {}},
 					{label: 'Wheel / pinch on video: zoom', cb: function() {}},
 					{label: 'Double-click keyframe lane: add', cb: function() {}},
 					{label: 'Ctrl+wheel / pinch timeline: zoom', cb: function() {}},
 					{label: 'Drag diamond: move keyframe in time', cb: function() {}},
 					{label: 'Keys tab: list of all keyframes', cb: function() {}},
 					{label: 'F fit | M snap | , . beats | [ ] keys', cb: function() {}},
+					{label: 'S split camera | E end split camera', cb: function() {}},
 					{label: 'Autosave every 45s (camera_editor)', cb: function() {}}
 				];
 		}
@@ -3729,7 +4200,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		updateChars();
 		applyCamera();
 		runStageUpdate(elapsed);
-		timeText.text = fmt(curTime) + ' / ' + fmt(songLen) + (unsaved ? '   * unsaved' : '') + '   keys: ' + keys.length;
+		timeText.text = fmt(curTime) + ' / ' + fmt(songLen) + (unsaved ? '  * unsaved' : '');
 
 		try
 		{
@@ -3761,6 +4232,8 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 
 		if (FlxG.keys.justPressed.SPACE) togglePlay();
 		if (FlxG.keys.justPressed.K) addKeyAt(curTime);
+		if (FlxG.keys.justPressed.S) splitCamera();
+		if (FlxG.keys.justPressed.E) endSplitCamera();
 		if (FlxG.keys.justPressed.DELETE) deleteSel();
 		if (FlxG.keys.justPressed.LBRACKET) jumpKey(-1);
 		if (FlxG.keys.justPressed.RBRACKET) jumpKey(1);
@@ -3811,6 +4284,7 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 			{
 				panning = true;
 				panMoved = false;
+				panPart = FlxG.mouse.x >= PX + PW / 2 ? 1 : 0;
 			}
 		}
 
@@ -3829,8 +4303,16 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 				{
 					var k:CamKey = keys[sel];
 					var scale:Float = 0.5 * Math.max(0.1, k.zoom);
-					k.x = r2(k.x - dx / scale);
-					k.y = r2(k.y - dy / scale);
+					if (k.split && panPart == 1)
+					{
+						k.x2 = r2(k.x2 - dx / scale);
+						k.y2 = r2(k.y2 - dy / scale);
+					}
+					else
+					{
+						k.x = r2(k.x - dx / scale);
+						k.y = r2(k.y - dy / scale);
+					}
 					loadInspector();
 				}
 			}
@@ -3961,8 +4443,12 @@ class CameraEditorState extends MusicBeatState implements PsychUIEventHandler.Ps
 		super.destroy();
 
 		if (viewCam != null) FlxG.cameras.remove(viewCam);
+		if (viewL != null) FlxG.cameras.remove(viewL);
+		if (viewR != null) FlxG.cameras.remove(viewR);
 		if (overlayCam != null) FlxG.cameras.remove(overlayCam);
 		viewCam = null;
+		viewL = null;
+		viewR = null;
 		overlayCam = null;
 	}
 }

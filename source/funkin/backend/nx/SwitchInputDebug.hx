@@ -41,9 +41,9 @@ class SwitchInputDebug
 
 	public static function update():Void
 	{
-		if (FlxG.gamepads.anyPressed(FlxGamepadInputID.LEFT_SHOULDER)
-			&& FlxG.gamepads.anyPressed(FlxGamepadInputID.RIGHT_SHOULDER)
-			&& FlxG.gamepads.anyJustPressed(FlxGamepadInputID.BACK))
+		if (SwitchInput.rawCheck(FlxGamepadInputID.LEFT_SHOULDER, 0)
+			&& SwitchInput.rawCheck(FlxGamepadInputID.RIGHT_SHOULDER, 0)
+			&& SwitchInput.rawCheck(FlxGamepadInputID.BACK, 1))
 		{
 			manual = true;
 			if (visible)
@@ -79,8 +79,8 @@ class SwitchInputDebug
 			field.selectable = false;
 			field.mouseEnabled = false;
 			field.multiline = true;
-			field.width = 560;
-			field.height = 320;
+			field.width = 600;
+			field.height = 380;
 			field.x = 8;
 			field.y = 8;
 		}
@@ -98,47 +98,49 @@ class SwitchInputDebug
 		visible = false;
 	}
 
-	static function isDown(pad:FlxGamepad, id:FlxGamepadInputID):Bool
-	{
-		var down:Bool = pad.anyPressed([id]);
-		if (!down && id == FlxGamepadInputID.LEFT_TRIGGER)
-			down = pad.anyPressed([FlxGamepadInputID.LEFT_TRIGGER_BUTTON]);
-		if (!down && id == FlxGamepadInputID.RIGHT_TRIGGER)
-			down = pad.anyPressed([FlxGamepadInputID.RIGHT_TRIGGER_BUTTON]);
-		return down;
-	}
-
 	static function describe():String
 	{
-		var pad:FlxGamepad = FlxG.gamepads.lastActive;
+		var pad:FlxGamepad = FlxG.gamepads == null ? null : FlxG.gamepads.lastActive;
+		var hid:Bool = SwitchInput.hidActive();
 		var lines:Array<String> = [];
 
-		lines.push('pads: ' + FlxG.gamepads.numActiveGamepads + '   lime pads: ' + SwitchInput.limePads());
+		lines.push('backend: ' + SwitchInput.backendName() + '   config: ' + SwitchConfig.data.inputBackend + '   fallback: ' + SwitchInput.sdlFallback);
+		lines.push('hid: ' + (SwitchHid.ready ? SwitchHid.styleName() : 'unavailable') + '   raw: 0x' + SwitchHid.hex() + '   handheld: ' + SwitchHid.handheld);
+		lines.push('sdl pads: ' + (FlxG.gamepads == null ? 0 : FlxG.gamepads.numActiveGamepads) + '   lime pads: ' + SwitchInput.limePads());
 		lines.push('name: ' + SwitchPads.padName);
 		lines.push('single joy-con: ' + SwitchPads.single + '   pro: ' + SwitchPads.pro);
 		lines.push('emulator: ' + SwitchRuntime.likelyEmulator);
-		lines.push('swap face: ' + SwitchConfig.data.swapFaceButtons + '   stick as dpad: ' + SwitchConfig.data.stickAsDpad);
-		lines.push('key events: ' + SwitchInput.keyEvents + '   last key: ' + SwitchInput.lastKey);
+		lines.push('swap face: ' + SwitchConfig.data.swapFaceButtons + '   ab: ' + SwitchConfig.data.swapAB + '   xy: ' + SwitchConfig.data.swapXY);
+		lines.push('stick as dpad: ' + SwitchConfig.data.stickAsDpad + '   key events: ' + SwitchInput.keyEvents + '   last key: ' + SwitchInput.lastKey);
 
 		if (!SwitchInput.inputSeen)
 		{
-			lines.push('no input yet. Eden: Controls > Player 1');
-			lines.push('connected, Pro Controller, device Keyboard');
+			lines.push('no input yet. Eden: Configure, Controls, Player 1');
+			lines.push('Connected, Pro Controller, Device Keyboard, map every');
+			lines.push('button, then press Apply and OK.');
 		}
 
-		if (pad == null)
+		if (SwitchInput.connectedPads() < 1)
 		{
 			lines.push('no controller');
 			return lines.join('\n');
 		}
 
-		lines.push('stick: ' + round(pad.analog.value.LEFT_STICK_X) + ', ' + round(pad.analog.value.LEFT_STICK_Y));
-		lines.push('right stick: ' + round(pad.analog.value.RIGHT_STICK_X) + ', ' + round(pad.analog.value.RIGHT_STICK_Y));
-		lines.push('triggers: ' + round(pad.analog.value.LEFT_TRIGGER) + ', ' + round(pad.analog.value.RIGHT_TRIGGER));
+		if (hid)
+		{
+			lines.push('stick: ' + round(SwitchHid.leftX) + ', ' + round(SwitchHid.leftY));
+			lines.push('right stick: ' + round(SwitchHid.rightX) + ', ' + round(SwitchHid.rightY));
+		}
+		else if (pad != null)
+		{
+			lines.push('stick: ' + round(pad.analog.value.LEFT_STICK_X) + ', ' + round(pad.analog.value.LEFT_STICK_Y));
+			lines.push('right stick: ' + round(pad.analog.value.RIGHT_STICK_X) + ', ' + round(pad.analog.value.RIGHT_STICK_Y));
+			lines.push('triggers: ' + round(pad.analog.value.LEFT_TRIGGER) + ', ' + round(pad.analog.value.RIGHT_TRIGGER));
+		}
 
 		var held:Array<String> = [];
 		for (button in BUTTONS)
-			if (isDown(pad, button.id))
+			if (SwitchInput.rawCheck(button.id, 0))
 				held.push(button.label);
 		lines.push('pressed: ' + (held.length > 0 ? held.join(' ') : '-'));
 		lines.push('close: L + R + MINUS');

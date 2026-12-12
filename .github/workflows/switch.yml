@@ -33,6 +33,10 @@ env:
   CACHE_BUST: ${{ inputs.cache_bust || '1' }}
   HAXE_DIR: /opt/haxe
   HAXELIB_DIR: /opt/haxelib
+  HXCPP_COMPILE_CACHE: /opt/hxcpp_cache
+  HXCPP_CACHE_MB: 3000
+  GIT_TERMINAL_PROMPT: 0
+  NO_COLOR: 1
 
 jobs:
   build-switch:
@@ -46,13 +50,14 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install packages
         run: |
           export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends \
+          retry() { for i in 1 2 3; do "$@" && return 0; sleep 5; done; return 1; }
+          retry apt-get -o Acquire::Retries=3 update -qq
+          retry apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
             wget ca-certificates git zip zstd neko libgc-dev \
             libgl1-mesa-dev libglu1-mesa-dev libasound2-dev libpulse-dev \
             libx11-dev libxext-dev libxi-dev libxrandr-dev libxinerama-dev \
@@ -60,7 +65,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "$HAXE_DIR" >> "$GITHUB_PATH"
           dkp-pacman -Sy --noconfirm || echo "::warning::Could not sync devkitPro repos"
-          dkp-pacman -S --needed --noconfirm \
+          retry dkp-pacman -S --needed --noconfirm \
             switch-bzip2 switch-cmake switch-curl switch-flac \
             switch-freetype switch-glad switch-glm switch-harfbuzz \
             switch-libdrm_nouveau switch-libjpeg-turbo switch-libmodplug \
@@ -73,7 +78,7 @@ jobs:
 
       - name: Restore Haxe and libraries
         id: deps
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             ${{ env.HAXE_DIR }}
@@ -83,33 +88,34 @@ jobs:
       - name: Install Haxe and libraries
         if: steps.deps.outputs.cache-hit != 'true'
         run: |
+          retry() { for i in 1 2 3; do "$@" && return 0; sleep 5; done; return 1; }
           export PATH="$HAXE_DIR:$PATH"
           mkdir -p "$HAXE_DIR" "$HAXELIB_DIR"
-          wget -q --tries=3 --waitretry=5 "https://github.com/HaxeFoundation/haxe/releases/download/${HAXE_VERSION}/haxe-${HAXE_VERSION}-linux64.tar.gz" -O haxe.tar.gz
+          retry wget -q --tries=3 --waitretry=5 "https://github.com/HaxeFoundation/haxe/releases/download/${HAXE_VERSION}/haxe-${HAXE_VERSION}-linux64.tar.gz" -O haxe.tar.gz
           tar -xf haxe.tar.gz -C "$HAXE_DIR" --strip-components=1
           rm -f haxe.tar.gz
           haxelib --always --quiet setup "$HAXELIB_DIR"
-          haxelib --always --quiet install flixel 5.6.1
-          haxelib --always --quiet install flixel-addons 3.2.2
-          haxelib --always --quiet install flixel-tools 1.5.1
-          haxelib --always --quiet install hscript-iris 1.1.3
-          haxelib --always --quiet install tjson 1.4.0
-          haxelib --always --quiet install openfl 9.3.3
-          haxelib --always --quiet install format
-          haxelib --always --quiet install hxp
-          haxelib --always --quiet git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e
-          haxelib --always --quiet git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
-          haxelib --always --quiet git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90
-          haxelib --always --quiet git grig.audio https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666
-          haxelib --always --quiet git hxcpp https://github.com/Slushi-Github/hxcpp-nx.git
+          retry haxelib --always --quiet install flixel 5.6.1
+          retry haxelib --always --quiet install flixel-addons 3.2.2
+          retry haxelib --always --quiet install flixel-tools 1.5.1
+          retry haxelib --always --quiet install hscript-iris 1.1.3
+          retry haxelib --always --quiet install tjson 1.4.0
+          retry haxelib --always --quiet install openfl 9.3.3
+          retry haxelib --always --quiet install format
+          retry haxelib --always --quiet install hxp
+          retry haxelib --always --quiet git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e
+          retry haxelib --always --quiet git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
+          retry haxelib --always --quiet git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90
+          retry haxelib --always --quiet git grig.audio https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666
+          retry haxelib --always --quiet git hxcpp https://github.com/Slushi-Github/hxcpp-nx.git
           (cd "$HAXELIB_DIR/hxcpp/git/tools/hxcpp" && haxe compile.hxml)
-          haxelib --always --quiet git lime https://github.com/Slushi-Github/lime-nx.git "$LIME_NX_REF"
-          haxelib --always --quiet git hx_libnx https://github.com/Slushi-Github/hx_libnx.git
+          retry haxelib --always --quiet git lime https://github.com/Slushi-Github/lime-nx.git "$LIME_NX_REF"
+          retry haxelib --always --quiet git hx_libnx https://github.com/Slushi-Github/hx_libnx.git
           haxelib run lime rebuild switch < /dev/null
 
       - name: Save Haxe and libraries
         if: steps.deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: |
             ${{ env.HAXE_DIR }}
@@ -118,7 +124,7 @@ jobs:
 
       - name: Restore compiled objects
         id: obj
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: export/${{ env.BUILD_TYPE }}/switch/obj
           key: switch-obj-${{ env.BUILD_TYPE }}-1-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-full
@@ -126,18 +132,44 @@ jobs:
             switch-obj-${{ env.BUILD_TYPE }}-1-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-
             switch-obj-${{ env.BUILD_TYPE }}-1-${{ env.CACHE_BUST }}-
 
+      - name: Restore hxcpp compile cache
+        id: cc
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.HXCPP_COMPILE_CACHE }}
+          key: switch-cc-${{ env.BUILD_TYPE }}-${{ env.CACHE_BUST }}-${{ github.run_id }}
+          restore-keys: |
+            switch-cc-${{ env.BUILD_TYPE }}-${{ env.CACHE_BUST }}-
+
       - name: Compile for Switch
         id: compile
         timeout-minutes: 95
         run: |
+          mkdir -p "$HXCPP_COMPILE_CACHE"
+          mem=$(awk '/MemAvailable/ {print int($2/1024/1024)}' /proc/meminfo)
+          cpu=$(nproc)
+          t=$((mem / 3))
+          [ "$t" -lt 1 ] && t=1
+          [ "$t" -gt "$cpu" ] && t=$cpu
+          export HXCPP_COMPILE_THREADS=$t
+          echo "Compile threads: $t (cpu=$cpu, free mem=${mem}GB)"
           haxelib --always --quiet setup "$HAXELIB_DIR"
           haxelib run lime build project.xml switch "-$BUILD_TYPE" < /dev/null
+
+      - name: Save hxcpp compile cache
+        if: ${{ always() && steps.compile.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.HXCPP_COMPILE_CACHE }}
+          key: switch-cc-${{ env.BUILD_TYPE }}-${{ env.CACHE_BUST }}-${{ github.run_id }}
 
       - name: Save compiled objects
         if: ${{ always() && steps.compile.outcome != 'skipped' && steps.obj.outputs.cache-hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 15
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: export/${{ env.BUILD_TYPE }}/switch/obj
           key: switch-obj-${{ env.BUILD_TYPE }}-1-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-${{ steps.compile.outcome == 'success' && 'full' || format('partial-{0}', github.run_id) }}
@@ -156,18 +188,18 @@ jobs:
           (cd dist && sha256sum *.nro *.zip > SHA256SUMS.txt)
           {
             echo "### Switch ($BUILD_TYPE)"
-            echo "Deps cache: ${{ steps.deps.outputs.cache-hit == 'true' && 'hit' || 'miss' }}, objects cache: ${{ steps.obj.outputs.cache-matched-key && 'restored' || 'none' }}"
+            echo "Deps cache: ${{ steps.deps.outputs.cache-hit == 'true' && 'hit' || 'miss' }}, objects cache: ${{ steps.obj.outputs.cache-matched-key && 'restored' || 'none' }}, compile cache: ${{ steps.cc.outputs.cache-matched-key && 'restored' || 'none' }}"
             echo "Hardware: copy the .nro to \`sd:/switch/\`. Eden: extract the -emulator zip into the sdmc folder."
             echo ""
             echo '```'
-            (cd dist && ls -lh --time-style=+ | awk 'NR>1 {print $5, $NF}')
+            du -h dist/*
             echo ""
             cat dist/SHA256SUMS.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ${{ env.APP_NAME }}-switch
           path: dist/*
@@ -185,7 +217,7 @@ jobs:
       contents: write
     steps:
       - name: Download build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
           name: ${{ env.APP_NAME }}-switch
           path: dist

@@ -14,6 +14,14 @@ on:
         description: devkitA64 image tag
         type: string
         default: latest
+      compile_minutes:
+        description: Compile step time limit in minutes, progress is cached when it is reached
+        type: string
+        default: '40'
+      cache_bust:
+        description: Change this text to discard every cache
+        type: string
+        default: '1'
   push:
     tags:
       - 'v*'
@@ -30,6 +38,11 @@ env:
   LIME_NX_REF: lime-9778682
   APP_NAME: Sonic3-FNF-Port
   BUILD_TYPE: ${{ inputs.build_type || 'release' }}
+  DEPS_REV: '1'
+  CACHE_BUST: ${{ inputs.cache_bust || '1' }}
+  IMAGE_TAG: ${{ inputs.devkita64_tag || 'latest' }}
+  HAXE_DIR: /opt/haxe
+  HAXELIB_DIR: /opt/haxelib
 
 jobs:
   build-switch:
@@ -45,31 +58,39 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check sources
+        run: |
+          bash setup/switch_check.sh
+          bash setup/switch_input_check.sh
+
       - name: Install Linux packages
         run: |
-          apt-get update
-          apt-get install -y wget git zip neko libgc-dev \
-            libgl1-mesa-dev libglu1-mesa-dev g++-multilib gcc-multilib libasound2-dev \
-            libx11-dev libxext-dev libxi-dev libxrandr-dev libxinerama-dev libpulse-dev \
-            libmbedtls-dev libpng-dev libturbojpeg-dev libuv1-dev libvorbis-dev libvulkan-dev
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
-      - name: Check package paths
-        run: bash setup/switch_check.sh
-
-      - name: Check input layer
-        run: bash setup/switch_input_check.sh
-
-      - name: Install Haxe
-        run: |
           set -euo pipefail
-          wget -q "https://github.com/HaxeFoundation/haxe/releases/download/${HAXE_VERSION}/haxe-${HAXE_VERSION}-linux64.tar.gz"
-          mkdir haxe_temp
-          tar -xf "haxe-${HAXE_VERSION}-linux64.tar.gz" -C haxe_temp
-          cp -r haxe_temp/haxe_*/* /usr/local/bin/
-          mkdir -p ~/haxelib
-          haxelib --always --quiet setup ~/haxelib
-          haxe --version
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            wget ca-certificates git zip zstd neko libgc-dev \
+            libgl1-mesa-dev libglu1-mesa-dev libasound2-dev libpulse-dev \
+            libx11-dev libxext-dev libxi-dev libxrandr-dev libxinerama-dev \
+            libmbedtls-dev libpng-dev libturbojpeg-dev libuv1-dev libvorbis-dev
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "$HAXE_DIR" >> "$GITHUB_PATH"
+
+      - name: Locate devkitPro cache
+        id: dkp
+        run: |
+          dir="$(dkp-pacman -v 2>&1 | sed -n 's/^Cache Dirs: *\([^ ]*\).*/\1/p' | sed -n '1p' || true)"
+          [ -z "$dir" ] && dir=/opt/devkitpro/pacman/var/cache/pacman/pkg/
+          mkdir -p "$dir"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "month=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore devkitPro packages
+        id: dkpcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.dkp.outputs.dir }}
+          key: switch-dkp-${{ steps.dkp.outputs.month }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}
 
       - name: Install devkitPro libraries
         run: |
@@ -85,9 +106,34 @@ jobs:
             switch-sdl2_net switch-sdl2_ttf switch-tools switch-zlib \
             switch-liblua51
 
-      - name: Install Haxe libraries
+      - name: Save devkitPro packages
+        if: steps.dkpcache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.dkp.outputs.dir }}
+          key: switch-dkp-${{ steps.dkp.outputs.month }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}
+
+      - name: Restore Haxe and libraries
+        id: deps
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.HAXE_DIR }}
+            ${{ env.HAXELIB_DIR }}
+          key: switch-deps-${{ env.HAXE_VERSION }}-${{ env.LIME_NX_REF }}-${{ env.IMAGE_TAG }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}
+
+      - name: Install Haxe and libraries
+        if: steps.deps.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
+          export PATH="$HAXE_DIR:$PATH"
+          mkdir -p "$HAXE_DIR" "$HAXELIB_DIR"
+          wget -q "https://github.com/HaxeFoundation/haxe/releases/download/${HAXE_VERSION}/haxe-${HAXE_VERSION}-linux64.tar.gz" -O haxe.tar.gz
+          tar -xf haxe.tar.gz -C "$HAXE_DIR" --strip-components=1
+          rm -f haxe.tar.gz
+          haxelib --always --quiet setup "$HAXELIB_DIR"
+          haxe --version
           haxelib --always --quiet install flixel 5.6.1
           haxelib --always --quiet install flixel-addons 3.2.2
           haxelib --always --quiet install flixel-tools 1.5.1
@@ -100,40 +146,85 @@ jobs:
           haxelib --always --quiet git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
           haxelib --always --quiet git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90
           haxelib --always --quiet git grig.audio https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666
-
           haxelib --always --quiet git hxcpp https://github.com/Slushi-Github/hxcpp-nx.git
-          (cd ~/haxelib/hxcpp/git/tools/hxcpp && haxe compile.hxml)
+          (cd "$HAXELIB_DIR/hxcpp/git/tools/hxcpp" && haxe compile.hxml)
           haxelib --always --quiet git lime https://github.com/Slushi-Github/lime-nx.git "$LIME_NX_REF"
           haxelib --always --quiet git hx_libnx https://github.com/Slushi-Github/hx_libnx.git
+          haxelib run lime rebuild switch < /dev/null
+
+      - name: Save Haxe and libraries
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.HAXE_DIR }}
+            ${{ env.HAXELIB_DIR }}
+          key: switch-deps-${{ env.HAXE_VERSION }}-${{ env.LIME_NX_REF }}-${{ env.IMAGE_TAG }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}
+
+      - name: Select Haxe libraries
+        run: |
+          set -euo pipefail
+          haxelib --always --quiet setup "$HAXELIB_DIR"
+          haxe --version
           haxelib list
 
-      - name: Build Lime for Switch
-        run: haxelib run lime rebuild switch
+      - name: Restore compiled objects
+        id: obj
+        uses: actions/cache/restore@v4
+        with:
+          path: export/${{ env.BUILD_TYPE }}/switch/obj
+          key: switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-${{ github.run_id }}
+          restore-keys: |
+            switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-
+            switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-
 
       - name: Compile for Switch
-        timeout-minutes: 100
+        id: compile
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(inputs.compile_minutes || '40') }}
         run: |
           set -uo pipefail
           flag="-release"
           [ "$BUILD_TYPE" = "debug" ] && flag="-debug"
+          touch "$RUNNER_TEMP/compile.stamp"
           export HXCPP_COMPILE_THREADS="$(nproc)"
           echo "cpus: $(nproc)"
           free -m | sed -n '1,2p'
           start=$(date +%s)
           (
             while true; do
-              sleep 120
-              echo "::group::heartbeat $(( ($(date +%s) - start) / 60 )) min"
-              uptime
-              free -m | sed -n '1,2p'
-              echo "cpp files: $(find export -name '*.cpp' 2>/dev/null | wc -l)   objects: $(find export -name '*.o' 2>/dev/null | wc -l)"
-              ps -eo pid,etimes,pcpu,pmem,args --sort=-pcpu | sed -n '1,8p' | cut -c1-180
-              echo "::endgroup::"
+              sleep 180
+              echo "heartbeat $(( ($(date +%s) - start) / 60 )) min | load $(cut -d' ' -f1 /proc/loadavg) | free MB $(free -m | awk 'NR==2{print $7}') | cpp $(find export -name '*.cpp' 2>/dev/null | wc -l) | objects $(find export -name '*.o' 2>/dev/null | wc -l)"
             done
           ) &
           beat=$!
           trap 'kill $beat 2>/dev/null || true' EXIT
-          haxelib run lime build project.xml switch "$flag"
+          haxelib run lime build project.xml switch "$flag" < /dev/null
+
+      - name: Detect new objects
+        id: fresh
+        if: ${{ !cancelled() }}
+        run: |
+          dir="export/$BUILD_TYPE/switch/obj"
+          if [ -d "$dir" ] && [ -n "$(find "$dir" -name '*.o' -newer "$RUNNER_TEMP/compile.stamp" 2>/dev/null | sed -n '1p')" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save compiled objects
+        if: ${{ !cancelled() && steps.fresh.outputs.changed == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: export/${{ env.BUILD_TYPE }}/switch/obj
+          key: switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-${{ github.run_id }}
+
+      - name: Stop if compile did not finish
+        if: steps.compile.outcome != 'success'
+        run: |
+          echo "::error::The compile step failed or hit the time limit. Objects built so far were cached, run the workflow again to continue. Open the Compile for Switch step to see the real error."
+          exit 1
 
       - name: Verify and package
         id: package
@@ -165,6 +256,9 @@ jobs:
             echo "|---|---|"
             echo "| Type | $BUILD_TYPE |"
             echo "| lime-nx | $LIME_NX_REF |"
+            echo "| Deps cache | ${{ steps.deps.outputs.cache-hit == 'true' && 'hit' || 'miss' }} |"
+            echo "| Objects cache | ${{ steps.obj.outputs.cache-matched-key && 'restored' || 'none' }} |"
+            echo "| Compile | ${{ steps.compile.outcome }} |"
             echo "| Size | ${{ steps.package.outputs.size || 'n/a' }} |"
             echo "| SHA-256 | ${{ steps.package.outputs.sha || 'n/a' }} |"
             echo ""
@@ -181,6 +275,7 @@ jobs:
           name: ${{ env.APP_NAME }}-switch
           path: dist/*
           if-no-files-found: error
+          compression-level: 0
           retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 90 || 14 }}
 
   release:

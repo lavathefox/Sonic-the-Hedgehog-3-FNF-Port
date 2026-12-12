@@ -161,6 +161,7 @@ class Main extends Sprite
         setupWindow();
         setupRuntime();
         runStartupStep('optimizer', function() Optimizer.init());
+        runStartupStep('stability', function() stability.Stability.init());
         #if html5
         setupBrowser();
         #end
@@ -578,6 +579,9 @@ class Main extends Sprite
         if (handlingCrash) return;
         handlingCrash = true;
         var message = buildCrashReport(e.error);
+        stability.SafeMode.reportCrash();
+        var reportPath = diagnostics.SonicCrashReport.save(e.error);
+        if (reportPath != null) message += '\n\nFull report: ' + reportPath;
         #if android
         var path = getCrashFolder() + CRASH_LOG_NAME;
         #else

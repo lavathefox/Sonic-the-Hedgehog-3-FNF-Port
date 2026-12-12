@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: switch-${{ github.ref }}
+  group: switch-${{ github.ref }}-${{ inputs.build_type || 'release' }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 env:
@@ -85,7 +85,7 @@ jobs:
         run: |
           export PATH="$HAXE_DIR:$PATH"
           mkdir -p "$HAXE_DIR" "$HAXELIB_DIR"
-          wget -q "https://github.com/HaxeFoundation/haxe/releases/download/${HAXE_VERSION}/haxe-${HAXE_VERSION}-linux64.tar.gz" -O haxe.tar.gz
+          wget -q --tries=3 --waitretry=5 "https://github.com/HaxeFoundation/haxe/releases/download/${HAXE_VERSION}/haxe-${HAXE_VERSION}-linux64.tar.gz" -O haxe.tar.gz
           tar -xf haxe.tar.gz -C "$HAXE_DIR" --strip-components=1
           rm -f haxe.tar.gz
           haxelib --always --quiet setup "$HAXELIB_DIR"
@@ -131,9 +131,7 @@ jobs:
         timeout-minutes: 95
         run: |
           haxelib --always --quiet setup "$HAXELIB_DIR"
-          flag="-release"
-          [ "$BUILD_TYPE" = "debug" ] && flag="-debug"
-          haxelib run lime build project.xml switch "$flag" < /dev/null
+          haxelib run lime build project.xml switch "-$BUILD_TYPE" < /dev/null
 
       - name: Save compiled objects
         if: ${{ always() && steps.compile.outcome != 'skipped' && steps.obj.outputs.cache-hit != 'true' }}
@@ -160,6 +158,12 @@ jobs:
             echo "### Switch ($BUILD_TYPE)"
             echo "Deps cache: ${{ steps.deps.outputs.cache-hit == 'true' && 'hit' || 'miss' }}, objects cache: ${{ steps.obj.outputs.cache-matched-key && 'restored' || 'none' }}"
             echo "Hardware: copy the .nro to \`sd:/switch/\`. Eden: extract the -emulator zip into the sdmc folder."
+            echo ""
+            echo '```'
+            (cd dist && ls -lh --time-style=+ | awk 'NR>1 {print $5, $NF}')
+            echo ""
+            cat dist/SHA256SUMS.txt
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build
@@ -176,6 +180,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build-switch
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -193,5 +198,5 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
+            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag --repo "$GITHUB_REPOSITORY"
           fi

@@ -15,9 +15,9 @@ on:
         type: string
         default: latest
       compile_minutes:
-        description: Compile step time limit in minutes, progress is cached when it is reached
+        description: Time limit of the second compile pass in minutes
         type: string
-        default: '40'
+        default: '70'
       cache_bust:
         description: Change this text to discard every cache
         type: string
@@ -41,6 +41,8 @@ env:
   DEPS_REV: '1'
   CACHE_BUST: ${{ inputs.cache_bust || '1' }}
   IMAGE_TAG: ${{ inputs.devkita64_tag || 'latest' }}
+  CHECKPOINT_MINUTES: '25'
+  PASS2_MINUTES: ${{ inputs.compile_minutes || '70' }}
   HAXE_DIR: /opt/haxe
   HAXELIB_DIR: /opt/haxelib
 
@@ -178,52 +180,98 @@ jobs:
             switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-
             switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-
 
-      - name: Compile for Switch
-        id: compile
-        continue-on-error: true
-        timeout-minutes: ${{ fromJSON(inputs.compile_minutes || '40') }}
+      - name: Prepare compile helper
         run: |
+          cat > "$RUNNER_TEMP/compile.sh" <<'SCRIPT'
           set -uo pipefail
+          limit="$1"
+          pass="$2"
           flag="-release"
           [ "$BUILD_TYPE" = "debug" ] && flag="-debug"
-          touch "$RUNNER_TEMP/compile.stamp"
           export HXCPP_COMPILE_THREADS="$(nproc)"
-          echo "cpus: $(nproc)"
+          stamp="$RUNNER_TEMP/compile.stamp"
+          [ -f "$stamp" ] || touch "$stamp"
+          echo "pass $pass, limit $limit min, cpus $(nproc)"
           free -m | sed -n '1,2p'
           start=$(date +%s)
           (
             while true; do
-              sleep 180
-              echo "heartbeat $(( ($(date +%s) - start) / 60 )) min | load $(cut -d' ' -f1 /proc/loadavg) | free MB $(free -m | awk 'NR==2{print $7}') | cpp $(find export -name '*.cpp' 2>/dev/null | wc -l) | objects $(find export -name '*.o' 2>/dev/null | wc -l)"
+              sleep 120
+              cpp=$(find export -name '*.cpp' 2>/dev/null | wc -l)
+              obj=$(find export -name '*.o' 2>/dev/null | wc -l)
+              lib=$(find export -name 'libApplicationMain*.a' 2>/dev/null | wc -l)
+              nro=$(find export -name '*.nro' 2>/dev/null | wc -l)
+              echo "pass $pass | $(( ($(date +%s) - start) / 60 )) min | load $(cut -d' ' -f1 /proc/loadavg) | free MB $(free -m | awk 'NR==2{print $7}') | cpp $cpp | objects $obj | lib $lib | nro $nro"
             done
           ) &
           beat=$!
-          trap 'kill $beat 2>/dev/null || true' EXIT
-          haxelib run lime build project.xml switch "$flag" < /dev/null
+          trap 'kill "$beat" 2>/dev/null || true' EXIT
+          timeout --kill-after=30 "${limit}m" haxelib run lime build project.xml switch "$flag" < /dev/null
+          code=$?
+          elapsed=$(( $(date +%s) - start ))
+          case "$code" in
+            0) status=ok ;;
+            124|137) status=timeout ;;
+            *) status=error ;;
+          esac
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "seconds=$elapsed" >> "$GITHUB_OUTPUT"
+          echo "pass $pass finished: $status after ${elapsed}s (exit $code)"
+          [ "$status" = "error" ] && exit "$code"
+          exit 0
+          SCRIPT
+
+      - name: Compile for Switch (pass 1)
+        id: c1
+        timeout-minutes: 40
+        run: bash "$RUNNER_TEMP/compile.sh" "$CHECKPOINT_MINUTES" 1
+
+      - name: Save compiled objects (checkpoint)
+        if: ${{ !cancelled() && steps.c1.outputs.status == 'timeout' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: actions/cache/save@v4
+        with:
+          path: export/${{ env.BUILD_TYPE }}/switch/obj
+          key: switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-${{ github.run_id }}-p1
+
+      - name: Compile for Switch (pass 2)
+        id: c2
+        if: steps.c1.outputs.status == 'timeout'
+        timeout-minutes: 100
+        run: bash "$RUNNER_TEMP/compile.sh" "$PASS2_MINUTES" 2
 
       - name: Detect new objects
         id: fresh
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         run: |
           dir="export/$BUILD_TYPE/switch/obj"
-          if [ -d "$dir" ] && [ -n "$(find "$dir" -name '*.o' -newer "$RUNNER_TEMP/compile.stamp" 2>/dev/null | sed -n '1p')" ]; then
+          if [ -d "$dir" ] && [ -f "$RUNNER_TEMP/compile.stamp" ] && [ -n "$(find "$dir" -name '*.o' -newer "$RUNNER_TEMP/compile.stamp" 2>/dev/null | sed -n '1p')" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Save compiled objects
-        if: ${{ !cancelled() && steps.fresh.outputs.changed == 'true' }}
+        if: ${{ always() && steps.fresh.outputs.changed == 'true' }}
         continue-on-error: true
+        timeout-minutes: 15
         uses: actions/cache/save@v4
         with:
           path: export/${{ env.BUILD_TYPE }}/switch/obj
           key: switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-${{ github.run_id }}
 
       - name: Stop if compile did not finish
-        if: steps.compile.outcome != 'success'
+        if: ${{ !cancelled() && steps.c1.outputs.status != 'ok' && steps.c2.outputs.status != 'ok' }}
+        env:
+          C1: ${{ steps.c1.outputs.status }}
+          C2: ${{ steps.c2.outputs.status }}
         run: |
-          echo "::error::The compile step failed or hit the time limit. Objects built so far were cached, run the workflow again to continue. Open the Compile for Switch step to see the real error."
+          if [ "$C1" = "timeout" ] && [ "$C2" = "timeout" ]; then
+            echo "::error::Both compile passes hit their time limit. Objects built so far were cached, run the workflow again to continue."
+          else
+            echo "::error::Compile failed (pass 1: ${C1:-none}, pass 2: ${C2:-none}). Open the Compile for Switch step to see the error."
+          fi
           exit 1
 
       - name: Verify and package
@@ -258,7 +306,8 @@ jobs:
             echo "| lime-nx | $LIME_NX_REF |"
             echo "| Deps cache | ${{ steps.deps.outputs.cache-hit == 'true' && 'hit' || 'miss' }} |"
             echo "| Objects cache | ${{ steps.obj.outputs.cache-matched-key && 'restored' || 'none' }} |"
-            echo "| Compile | ${{ steps.compile.outcome }} |"
+            echo "| Compile pass 1 | ${{ steps.c1.outputs.status || 'n/a' }} ${{ steps.c1.outputs.seconds || '' }}s |"
+            echo "| Compile pass 2 | ${{ steps.c2.outputs.status || 'n/a' }} ${{ steps.c2.outputs.seconds || '' }}s |"
             echo "| Size | ${{ steps.package.outputs.size || 'n/a' }} |"
             echo "| SHA-256 | ${{ steps.package.outputs.sha || 'n/a' }} |"
             echo ""

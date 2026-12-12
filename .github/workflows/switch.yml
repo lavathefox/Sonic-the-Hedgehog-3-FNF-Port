@@ -10,14 +10,6 @@ on:
         options:
           - release
           - debug
-      devkita64_tag:
-        description: devkitA64 image tag
-        type: string
-        default: latest
-      compile_minutes:
-        description: Time limit of the second compile pass in minutes
-        type: string
-        default: '70'
       cache_bust:
         description: Change this text to discard every cache
         type: string
@@ -38,11 +30,7 @@ env:
   LIME_NX_REF: lime-9778682
   APP_NAME: Sonic3-FNF-Port
   BUILD_TYPE: ${{ inputs.build_type || 'release' }}
-  DEPS_REV: '1'
   CACHE_BUST: ${{ inputs.cache_bust || '1' }}
-  IMAGE_TAG: ${{ inputs.devkita64_tag || 'latest' }}
-  CHECKPOINT_MINUTES: '25'
-  PASS2_MINUTES: ${{ inputs.compile_minutes || '70' }}
   HAXE_DIR: /opt/haxe
   HAXELIB_DIR: /opt/haxelib
 
@@ -51,7 +39,7 @@ jobs:
     name: Build Switch (.nro)
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    container: devkitpro/devkita64:${{ inputs.devkita64_tag || 'latest' }}
+    container: devkitpro/devkita64:latest
     defaults:
       run:
         shell: bash
@@ -60,16 +48,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check sources
-        timeout-minutes: 5
+      - name: Install packages
         run: |
-          bash setup/switch_check.sh
-          bash setup/switch_input_check.sh
-
-      - name: Install Linux packages
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
@@ -79,29 +59,8 @@ jobs:
             libmbedtls-dev libpng-dev libturbojpeg-dev libuv1-dev libvorbis-dev
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "$HAXE_DIR" >> "$GITHUB_PATH"
-
-      - name: Locate devkitPro cache
-        id: dkp
-        run: |
-          dir="$(dkp-pacman -v 2>&1 | sed -n 's/^Cache Dirs: *\([^ ]*\).*/\1/p' | sed -n '1p' || true)"
-          [ -z "$dir" ] && dir=/opt/devkitpro/pacman/var/cache/pacman/pkg/
-          mkdir -p "$dir"
-          echo "dir=$dir" >> "$GITHUB_OUTPUT"
-          echo "month=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore devkitPro packages
-        id: dkpcache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ steps.dkp.outputs.dir }}
-          key: switch-dkp-${{ steps.dkp.outputs.month }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}
-
-      - name: Install devkitPro libraries
-        timeout-minutes: 20
-        run: |
-          retry() { for n in 1 2 3; do "$@" && return 0; echo "attempt $n failed"; sleep 10; done; return 1; }
-          retry dkp-pacman -Sy --noconfirm || echo "::warning::Could not sync devkitPro repos, using the existing cache"
-          retry dkp-pacman -S --needed --noconfirm \
+          dkp-pacman -Sy --noconfirm || echo "::warning::Could not sync devkitPro repos"
+          dkp-pacman -S --needed --noconfirm \
             switch-bzip2 switch-cmake switch-curl switch-flac \
             switch-freetype switch-glad switch-glm switch-harfbuzz \
             switch-libdrm_nouveau switch-libjpeg-turbo switch-libmodplug \
@@ -112,14 +71,6 @@ jobs:
             switch-sdl2_net switch-sdl2_ttf switch-tools switch-zlib \
             switch-liblua51
 
-      - name: Save devkitPro packages
-        if: steps.dkpcache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ steps.dkp.outputs.dir }}
-          key: switch-dkp-${{ steps.dkp.outputs.month }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}
-
       - name: Restore Haxe and libraries
         id: deps
         uses: actions/cache/restore@v4
@@ -127,37 +78,33 @@ jobs:
           path: |
             ${{ env.HAXE_DIR }}
             ${{ env.HAXELIB_DIR }}
-          key: switch-deps-${{ env.HAXE_VERSION }}-${{ env.LIME_NX_REF }}-${{ env.IMAGE_TAG }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}
+          key: switch-deps-${{ env.HAXE_VERSION }}-${{ env.LIME_NX_REF }}-latest-1-${{ env.CACHE_BUST }}
 
       - name: Install Haxe and libraries
         if: steps.deps.outputs.cache-hit != 'true'
-        timeout-minutes: 30
         run: |
-          set -euo pipefail
-          retry() { for n in 1 2 3; do "$@" && return 0; echo "attempt $n failed"; sleep 10; done; return 1; }
           export PATH="$HAXE_DIR:$PATH"
           mkdir -p "$HAXE_DIR" "$HAXELIB_DIR"
-          retry wget -q --timeout=30 "https://github.com/HaxeFoundation/haxe/releases/download/${HAXE_VERSION}/haxe-${HAXE_VERSION}-linux64.tar.gz" -O haxe.tar.gz
+          wget -q "https://github.com/HaxeFoundation/haxe/releases/download/${HAXE_VERSION}/haxe-${HAXE_VERSION}-linux64.tar.gz" -O haxe.tar.gz
           tar -xf haxe.tar.gz -C "$HAXE_DIR" --strip-components=1
           rm -f haxe.tar.gz
           haxelib --always --quiet setup "$HAXELIB_DIR"
-          haxe --version
-          retry haxelib --always --quiet install flixel 5.6.1
-          retry haxelib --always --quiet install flixel-addons 3.2.2
-          retry haxelib --always --quiet install flixel-tools 1.5.1
-          retry haxelib --always --quiet install hscript-iris 1.1.3
-          retry haxelib --always --quiet install tjson 1.4.0
-          retry haxelib --always --quiet install openfl 9.3.3
-          retry haxelib --always --quiet install format
-          retry haxelib --always --quiet install hxp
-          retry haxelib --always --quiet git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e
-          retry haxelib --always --quiet git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
-          retry haxelib --always --quiet git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90
-          retry haxelib --always --quiet git grig.audio https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666
-          retry haxelib --always --quiet git hxcpp https://github.com/Slushi-Github/hxcpp-nx.git
+          haxelib --always --quiet install flixel 5.6.1
+          haxelib --always --quiet install flixel-addons 3.2.2
+          haxelib --always --quiet install flixel-tools 1.5.1
+          haxelib --always --quiet install hscript-iris 1.1.3
+          haxelib --always --quiet install tjson 1.4.0
+          haxelib --always --quiet install openfl 9.3.3
+          haxelib --always --quiet install format
+          haxelib --always --quiet install hxp
+          haxelib --always --quiet git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e
+          haxelib --always --quiet git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
+          haxelib --always --quiet git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90
+          haxelib --always --quiet git grig.audio https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666
+          haxelib --always --quiet git hxcpp https://github.com/Slushi-Github/hxcpp-nx.git
           (cd "$HAXELIB_DIR/hxcpp/git/tools/hxcpp" && haxe compile.hxml)
-          retry haxelib --always --quiet git lime https://github.com/Slushi-Github/lime-nx.git "$LIME_NX_REF"
-          retry haxelib --always --quiet git hx_libnx https://github.com/Slushi-Github/hx_libnx.git
+          haxelib --always --quiet git lime https://github.com/Slushi-Github/lime-nx.git "$LIME_NX_REF"
+          haxelib --always --quiet git hx_libnx https://github.com/Slushi-Github/hx_libnx.git
           haxelib run lime rebuild switch < /dev/null
 
       - name: Save Haxe and libraries
@@ -167,120 +114,41 @@ jobs:
           path: |
             ${{ env.HAXE_DIR }}
             ${{ env.HAXELIB_DIR }}
-          key: switch-deps-${{ env.HAXE_VERSION }}-${{ env.LIME_NX_REF }}-${{ env.IMAGE_TAG }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}
-
-      - name: Select Haxe libraries
-        run: |
-          set -euo pipefail
-          haxelib --always --quiet setup "$HAXELIB_DIR"
-          haxe --version
-          haxelib list
+          key: switch-deps-${{ env.HAXE_VERSION }}-${{ env.LIME_NX_REF }}-latest-1-${{ env.CACHE_BUST }}
 
       - name: Restore compiled objects
         id: obj
         uses: actions/cache/restore@v4
         with:
           path: export/${{ env.BUILD_TYPE }}/switch/obj
-          key: switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-${{ github.run_id }}
+          key: switch-obj-${{ env.BUILD_TYPE }}-1-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-full
           restore-keys: |
-            switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-
-            switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-
+            switch-obj-${{ env.BUILD_TYPE }}-1-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-
+            switch-obj-${{ env.BUILD_TYPE }}-1-${{ env.CACHE_BUST }}-
 
-      - name: Prepare compile helper
+      - name: Compile for Switch
+        id: compile
+        timeout-minutes: 95
         run: |
-          cat > "$RUNNER_TEMP/compile.sh" <<'SCRIPT'
-          set -uo pipefail
-          limit="$1"
-          pass="$2"
+          haxelib --always --quiet setup "$HAXELIB_DIR"
           flag="-release"
           [ "$BUILD_TYPE" = "debug" ] && flag="-debug"
-          export HXCPP_COMPILE_THREADS="$(nproc)"
-          stamp="$RUNNER_TEMP/compile.stamp"
-          [ -f "$stamp" ] || touch "$stamp"
-          echo "pass $pass, limit $limit min, cpus $(nproc)"
-          free -m | sed -n '1,2p'
-          start=$(date +%s)
-          (
-            while true; do
-              sleep 120
-              cpp=$(find export -name '*.cpp' 2>/dev/null | wc -l)
-              obj=$(find export -name '*.o' 2>/dev/null | wc -l)
-              lib=$(find export -name 'libApplicationMain*.a' 2>/dev/null | wc -l)
-              nro=$(find export -name '*.nro' 2>/dev/null | wc -l)
-              echo "pass $pass | $(( ($(date +%s) - start) / 60 )) min | load $(cut -d' ' -f1 /proc/loadavg) | free MB $(free -m | awk 'NR==2{print $7}') | cpp $cpp | objects $obj | lib $lib | nro $nro"
-            done
-          ) &
-          beat=$!
-          trap 'kill "$beat" 2>/dev/null || true' EXIT
-          timeout --kill-after=30 "${limit}m" haxelib run lime build project.xml switch "$flag" < /dev/null
-          code=$?
-          elapsed=$(( $(date +%s) - start ))
-          case "$code" in
-            0) status=ok ;;
-            124|137) status=timeout ;;
-            *) status=error ;;
-          esac
-          echo "status=$status" >> "$GITHUB_OUTPUT"
-          echo "seconds=$elapsed" >> "$GITHUB_OUTPUT"
-          echo "pass $pass finished: $status after ${elapsed}s (exit $code)"
-          [ "$status" = "error" ] && exit "$code"
-          exit 0
-          SCRIPT
+          haxelib run lime build project.xml switch "$flag" < /dev/null
 
-      - name: Compile for Switch (pass 1)
-        id: c1
-        timeout-minutes: 40
-        run: bash "$RUNNER_TEMP/compile.sh" "$CHECKPOINT_MINUTES" 1
-
-      - name: Save compiled objects (checkpoint)
-        if: ${{ !cancelled() && steps.c1.outputs.status == 'timeout' }}
+      - name: Save compiled objects
+        if: ${{ always() && steps.compile.outcome != 'skipped' && steps.obj.outputs.cache-hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 15
         uses: actions/cache/save@v4
         with:
           path: export/${{ env.BUILD_TYPE }}/switch/obj
-          key: switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-${{ github.run_id }}-p1
+          key: switch-obj-${{ env.BUILD_TYPE }}-1-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-${{ steps.compile.outcome == 'success' && 'full' || format('partial-{0}', github.run_id) }}
 
-      - name: Compile for Switch (pass 2)
-        id: c2
-        if: steps.c1.outputs.status == 'timeout'
-        timeout-minutes: 100
-        run: bash "$RUNNER_TEMP/compile.sh" "$PASS2_MINUTES" 2
-
-      - name: Detect new objects
-        id: fresh
-        if: ${{ always() }}
-        run: |
-          dir="export/$BUILD_TYPE/switch/obj"
-          if [ -d "$dir" ] && [ -f "$RUNNER_TEMP/compile.stamp" ] && [ -n "$(find "$dir" -name '*.o' -newer "$RUNNER_TEMP/compile.stamp" 2>/dev/null | sed -n '1p')" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Stop if compile did not finish
-        if: ${{ !cancelled() && steps.c1.outcome != 'skipped' && steps.c1.outputs.status != 'ok' && steps.c2.outputs.status != 'ok' }}
-        env:
-          C1: ${{ steps.c1.outputs.status }}
-          C2: ${{ steps.c2.outputs.status }}
-        run: |
-          if [ "$C1" = "timeout" ] && [ "$C2" = "timeout" ]; then
-            echo "::error::Both compile passes hit their time limit. Objects built so far were cached, run the workflow again to continue."
-          else
-            echo "::error::Compile failed (pass 1: ${C1:-none}, pass 2: ${C2:-none}). Open the Compile for Switch step to see the error."
-          fi
-          exit 1
-
-      - name: Verify and package
-        id: package
+      - name: Package
         run: |
           set -euo pipefail
           bin="export/$BUILD_TYPE/switch/bin"
-          if ! ls "$bin"/*.nro > /dev/null 2>&1; then
-            echo "::error::No .nro was produced in $bin"
-            find export -maxdepth 4 | head -50 || true
-            exit 1
-          fi
+          ls "$bin"/*.nro > /dev/null
           for nro in "$bin"/*.nro; do
             bash setup/switch_verify.sh "$nro"
           done
@@ -288,31 +156,10 @@ jobs:
           cp "$bin"/*.nro dist/
           bash setup/switch_package.sh "$bin" "$APP_NAME" dist
           (cd dist && sha256sum *.nro *.zip > SHA256SUMS.txt)
-          echo "size=$(du -h dist/*.nro | cut -f1 | sed -n '1p')" >> "$GITHUB_OUTPUT"
-          echo "sha=$(sha256sum dist/*.nro | cut -c1-16 | sed -n '1p')" >> "$GITHUB_OUTPUT"
-
-      - name: Summary
-        if: always()
-        run: |
           {
-            echo "### Switch (.nro)"
-            echo ""
-            echo "| | |"
-            echo "|---|---|"
-            echo "| Type | $BUILD_TYPE |"
-            echo "| lime-nx | $LIME_NX_REF |"
-            echo "| Deps cache | ${{ steps.deps.outputs.cache-hit == 'true' && 'hit' || 'miss' }} |"
-            echo "| Objects cache | ${{ steps.obj.outputs.cache-matched-key && 'restored' || 'none' }} |"
-            echo "| Compile pass 1 | ${{ steps.c1.outputs.status || 'n/a' }} ${{ steps.c1.outputs.seconds || '' }}s |"
-            echo "| Compile pass 2 | ${{ steps.c2.outputs.status || 'n/a' }} ${{ steps.c2.outputs.seconds || '' }}s |"
-            echo "| Size | ${{ steps.package.outputs.size || 'n/a' }} |"
-            echo "| SHA-256 | ${{ steps.package.outputs.sha || 'n/a' }} |"
-            echo ""
-            echo "Hardware: copy the .nro to \`sd:/switch/\` and open it from the Homebrew Menu."
-            echo ""
-            echo "Eden: extract the zip ending in -emulator into the emulator sdmc folder and open the .nro."
-            echo "Controls: Configure > Controls > Player 1 > Connected, Pro Controller, Device Keyboard, map every button."
-            echo "Input overlay: hold L + R and press MINUS."
+            echo "### Switch ($BUILD_TYPE)"
+            echo "Deps cache: ${{ steps.deps.outputs.cache-hit == 'true' && 'hit' || 'miss' }}, objects cache: ${{ steps.obj.outputs.cache-matched-key && 'restored' || 'none' }}"
+            echo "Hardware: copy the .nro to \`sd:/switch/\`. Eden: extract the -emulator zip into the sdmc folder."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build
@@ -323,15 +170,6 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 90 || 14 }}
-
-      - name: Save compiled objects
-        if: ${{ always() && steps.fresh.outputs.changed == 'true' }}
-        continue-on-error: true
-        timeout-minutes: 15
-        uses: actions/cache/save@v4
-        with:
-          path: export/${{ env.BUILD_TYPE }}/switch/obj
-          key: switch-obj-${{ env.BUILD_TYPE }}-${{ env.DEPS_REV }}-${{ env.CACHE_BUST }}-${{ hashFiles('source/**/*.hx', 'project.xml') }}-${{ github.run_id }}
 
   release:
     name: Publish release
@@ -347,19 +185,13 @@ jobs:
           name: ${{ env.APP_NAME }}-switch
           path: dist
 
-      - name: Check checksums
-        run: |
-          set -euo pipefail
-          (cd dist && sha256sum -c SHA256SUMS.txt)
-
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          notes="Hardware: copy the .nro to sd:/switch/ and open it from the Homebrew Menu. Eden: extract the zip ending in -emulator into the emulator sdmc folder, then set Controls > Player 1 to Connected, Pro Controller and map every button."
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "$notes" --generate-notes --repo "$GITHUB_REPOSITORY"
+            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
           fi

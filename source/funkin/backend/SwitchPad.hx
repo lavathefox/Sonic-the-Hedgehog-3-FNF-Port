@@ -7,6 +7,9 @@ import flixel.input.gamepad.FlxGamepadInputID;
 class SwitchPad
 {
   public static var forceNintendo:Bool = false;
+  public static function anyPressed(key:FlxGamepadInputID):Bool return FlxG.gamepads.anyPressed(map(key));
+  public static function anyJustPressed(key:FlxGamepadInputID):Bool return FlxG.gamepads.anyJustPressed(map(key));
+  public static function anyJustReleased(key:FlxGamepadInputID):Bool return FlxG.gamepads.anyJustReleased(map(key));
 
   	public static function isNintendo(?pad:FlxGamepad):Bool
 	{

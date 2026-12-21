@@ -660,7 +660,11 @@ class DataSelectState extends MusicBeatState
 			}
 		}
 
+		#if SWITCH_BUILD
+		return null;
+		#else
 		return searchFile(cwd, fileName, 6);
+		#end
 		#else
 		return null;
 		#end

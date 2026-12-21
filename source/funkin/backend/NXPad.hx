@@ -78,6 +78,23 @@ class NXPad
 		return (bits & mask) != 0;
 	}
 
+	public static function pressed(key:FlxGamepadInputID):Bool
+	{
+		return instance != null && (instance.held & keyMask(key)) != 0;
+	}
+
+	public static function justPressed(key:FlxGamepadInputID):Bool
+	{
+		return instance != null && (instance.held & ~instance.previous & keyMask(key)) != 0;
+	}
+
+	public static function firstJustPressed():FlxGamepadInputID
+	{
+		for (key in [FlxGamepadInputID.A, FlxGamepadInputID.B, FlxGamepadInputID.X, FlxGamepadInputID.Y, FlxGamepadInputID.LEFT_SHOULDER, FlxGamepadInputID.RIGHT_SHOULDER, FlxGamepadInputID.LEFT_TRIGGER, FlxGamepadInputID.RIGHT_TRIGGER, FlxGamepadInputID.START, FlxGamepadInputID.BACK, FlxGamepadInputID.LEFT_STICK_CLICK, FlxGamepadInputID.RIGHT_STICK_CLICK, FlxGamepadInputID.DPAD_UP, FlxGamepadInputID.DPAD_DOWN, FlxGamepadInputID.DPAD_LEFT, FlxGamepadInputID.DPAD_RIGHT])
+			if (justPressed(key)) return key;
+		return FlxGamepadInputID.NONE;
+	}
+
 	static function keyMask(key:FlxGamepadInputID):Int
 	{
 		var labels = SwitchConfig.layout == "labels";

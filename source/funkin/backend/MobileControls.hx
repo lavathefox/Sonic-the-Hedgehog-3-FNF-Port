@@ -13,6 +13,7 @@ import mobile.AndroidOptions;
 import mobile.DeviceUtil;
 import mobile.TouchCursor;
 import mobile.input.TouchInput;
+import mobile.nx.SwitchTouch;
 
 class MobileControls
 {
@@ -80,7 +81,7 @@ class MobileControls
 
     public static function create():Void
     {
-        #if android
+        #if (android || SWITCH_BUILD)
         if (initialized)
         {
             ensureCamera();
@@ -105,7 +106,7 @@ class MobileControls
         #end
     }
 
-    #if android
+    #if (android || SWITCH_BUILD)
     static function createCamera():Void
     {
         mobileCamera = new FlxCamera();
@@ -381,7 +382,7 @@ class MobileControls
 
     public static function addToState(state:Dynamic):Void
     {
-        #if android
+        #if (android || SWITCH_BUILD)
         if (!initialized) create();
         if (state == null || !initialized) return;
         ensureCamera();
@@ -412,7 +413,7 @@ class MobileControls
 
     public static function removeFromState(state:Dynamic):Void
     {
-        #if android
+        #if (android || SWITCH_BUILD)
         if (state == null) return;
         for (sprite in [gameplayHitbox, arrows, buttonA, buttonB, hitboxArrows, hitboxA, hitboxB, pauseButton])
             if (sprite != null && state.members.contains(sprite)) state.remove(sprite, false);
@@ -423,9 +424,10 @@ class MobileControls
 
     public static function update():Void
     {
-        #if android
+        #if (android || SWITCH_BUILD)
         if (!initialized) return;
         TouchInput.update();
+        SwitchTouch.update(mobileCamera);
 
         var oldUp = upPressed;
         var oldDown = downPressed;
@@ -479,7 +481,7 @@ class MobileControls
 
     public static function isReservedTouch(touch:Dynamic):Bool
     {
-        #if android
+        #if (android || SWITCH_BUILD)
         if (touch == null || mobileCamera == null) return false;
         var p = touch.getScreenPosition(mobileCamera);
         return inPauseArea(p.x, p.y)
@@ -494,7 +496,7 @@ class MobileControls
     public static function setVisible(value:Bool):Void
     {
         visible = value;
-        #if android
+        #if (android || SWITCH_BUILD)
         var showControls = value && !Std.isOfType(currentState, states.PlayState);
         if (arrows != null) arrows.visible = showControls;
         if (buttonA != null) buttonA.visible = showControls;
@@ -507,7 +509,7 @@ class MobileControls
 
     public static function fadeIn(duration:Float = 0.45):Void
     {
-        #if android
+        #if (android || SWITCH_BUILD)
         fadeDuration = Math.max(0.01, duration);
         fadeTimer = fadeDuration;
         setAlpha(0);
@@ -516,7 +518,7 @@ class MobileControls
 
     public static function setAlpha(value:Float):Void
     {
-        #if android
+        #if (android || SWITCH_BUILD)
         var alpha = Math.max(0, Math.min(1, value)) * controlsOpacity;
         if (arrows != null) arrows.alpha = alpha;
         if (buttonA != null) buttonA.alpha = alpha;
@@ -527,14 +529,14 @@ class MobileControls
     public static function setControlsOpacity(value:Float):Void
     {
         controlsOpacity = Math.max(0.1, Math.min(1, value));
-        #if android
+        #if (android || SWITCH_BUILD)
         if (fadeTimer <= 0) setAlpha(1);
         #end
     }
 
     public static function applyMobileOptions():Void
     {
-        #if android
+        #if (android || SWITCH_BUILD)
         var inSong = Std.isOfType(currentState, states.PlayState);
         var showAreas = ClientPrefs.data.mobileShowHitbox && visible;
         for (box in [hitboxArrows, hitboxA, hitboxB])
@@ -547,7 +549,7 @@ class MobileControls
 
     public static function isAttachedTo(state:Dynamic):Bool
     {
-        #if android
+        #if (android || SWITCH_BUILD)
         return initialized && currentState == state;
         #else
         return false;
@@ -572,7 +574,7 @@ class MobileControls
         buttonAY = newButtonAY;
         buttonBX = newButtonBX;
         buttonBY = newButtonBY;
-        #if android
+        #if (android || SWITCH_BUILD)
         if (arrows != null) { arrows.x = arrowX; arrows.y = arrowY; }
         if (buttonA != null) { buttonA.x = buttonAX; buttonA.y = buttonAY; }
         if (buttonB != null) { buttonB.x = buttonBX; buttonB.y = buttonBY; }
@@ -586,7 +588,7 @@ class MobileControls
     {
         arrowScale = newArrowScale;
         buttonScale = newButtonScale;
-        #if android
+        #if (android || SWITCH_BUILD)
         if (arrows != null)
         {
             arrows.scale.set(arrowScale, arrowScale);
@@ -612,7 +614,7 @@ class MobileControls
         aJustPressed = bJustPressed = pauseJustPressed = false;
         upJustReleased = downJustReleased = leftJustReleased = rightJustReleased = false;
         aJustReleased = bJustReleased = pauseJustReleased = false;
-        #if android
+        #if (android || SWITCH_BUILD)
         syncTouchActions();
         #end
     }
@@ -620,7 +622,7 @@ class MobileControls
     public static function destroy():Void
     {
         clearPressed();
-        #if android
+        #if (android || SWITCH_BUILD)
         if (currentState != null) removeFromState(currentState);
         for (sprite in [arrows, buttonA, buttonB, hitboxArrows, hitboxA, hitboxB, gameplayHitbox, pauseButton])
             if (sprite != null) sprite.destroy();

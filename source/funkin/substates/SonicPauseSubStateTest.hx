@@ -96,7 +96,7 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 
 		setupPage();
 
-		#if android
+		#if (android || SWITCH_BUILD)
 		MobileControls.setEnabled(true);
 		MobileControls.addToState(this);
 		MobileControls.setVisible(true);
@@ -845,13 +845,13 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 		if(pauseMusic != null && pauseMusic.volume < 0.5)
 			pauseMusic.volume += 0.01 * elapsed;
 
-		#if android
+		#if (android || SWITCH_BUILD)
 		MobileControls.update();
 		#end
 
 		super.update(elapsed);
 
-		if(controls.BACK || #if android MobileControls.bJustPressed #else false #end)
+		if(controls.BACK || #if (android || SWITCH_BUILD) MobileControls.bJustPressed #else false #end)
 		{
 			if(inDifficultyMenu)
 			{
@@ -899,10 +899,10 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 			}
 		}
 
-		if(controls.UI_UP_P #if android || MobileControls.upJustPressed #end)
+		if(controls.UI_UP_P #if (android || SWITCH_BUILD) || MobileControls.upJustPressed #end)
 			changeSelection(-1);
 
-		if(controls.UI_DOWN_P #if android || MobileControls.downJustPressed #end)
+		if(controls.UI_DOWN_P #if (android || SWITCH_BUILD) || MobileControls.downJustPressed #end)
 			changeSelection(1);
 
 		if(menuItems.length > 0 && menuItems[curSelected] == 'Skip Time')
@@ -943,13 +943,13 @@ class SonicPauseSubStateTest extends MusicBeatSubstate
 			}
 		}
 
-		if((controls.ACCEPT #if android || MobileControls.aJustPressed #end) && (cantUnpause <= 0 || !controls.controllerMode || #if android MobileControls.aJustPressed #else false #end))
+		if((controls.ACCEPT #if (android || SWITCH_BUILD) || MobileControls.aJustPressed #end) && (cantUnpause <= 0 || !controls.controllerMode || #if (android || SWITCH_BUILD) MobileControls.aJustPressed #else false #end))
 			selectCurrentOption();
 	}
 
 	override function destroy():Void
 	{
-		#if android
+		#if (android || SWITCH_BUILD)
 		if(PlayState.instance != null)
 		{
 			MobileControls.addToState(PlayState.instance);

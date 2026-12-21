@@ -17,6 +17,10 @@ class SwitchPad
 	static inline var RS_DOWN:Int = 32;
 	static inline var RS_LEFT:Int = 64;
 	static inline var RS_RIGHT:Int = 128;
+	static inline var SH_ZL:Int = 256;
+	static inline var SH_L:Int = 512;
+	static inline var SH_R:Int = 1024;
+	static inline var SH_ZR:Int = 2048;
 
 	static var current:Map<Int, Int> = new Map();
 	static var previous:Map<Int, Int> = new Map();
@@ -158,10 +162,10 @@ class SwitchPad
 	{
 		return switch (action)
 		{
-			case "note_up": SwitchConfig.sticksPlayNotes ? (LS_UP | RS_UP) : 0;
-			case "note_down": SwitchConfig.sticksPlayNotes ? (LS_DOWN | RS_DOWN) : 0;
-			case "note_left": SwitchConfig.sticksPlayNotes ? (LS_LEFT | RS_LEFT) : 0;
-			case "note_right": SwitchConfig.sticksPlayNotes ? (LS_RIGHT | RS_RIGHT) : 0;
+			case "note_up": (SwitchConfig.sticksPlayNotes ? (LS_UP | RS_UP) : 0) | (SwitchConfig.shouldersPlayNotes ? SH_R : 0);
+			case "note_down": (SwitchConfig.sticksPlayNotes ? (LS_DOWN | RS_DOWN) : 0) | (SwitchConfig.shouldersPlayNotes ? SH_L : 0);
+			case "note_left": (SwitchConfig.sticksPlayNotes ? (LS_LEFT | RS_LEFT) : 0) | (SwitchConfig.shouldersPlayNotes ? SH_ZL : 0);
+			case "note_right": (SwitchConfig.sticksPlayNotes ? (LS_RIGHT | RS_RIGHT) : 0) | (SwitchConfig.shouldersPlayNotes ? SH_ZR : 0);
 			case "ui_up": SwitchConfig.rightStickNavigates ? RS_UP : 0;
 			case "ui_down": SwitchConfig.rightStickNavigates ? RS_DOWN : 0;
 			case "ui_left": SwitchConfig.rightStickNavigates ? RS_LEFT : 0;
@@ -199,7 +203,14 @@ class SwitchPad
 		var rx = pad.analog.value.RIGHT_STICK_X;
 		var ry = pad.analog.value.RIGHT_STICK_Y;
 		return held(-ly, before, LS_UP) | held(ly, before, LS_DOWN) | held(-lx, before, LS_LEFT) | held(lx, before, LS_RIGHT)
-			| held(-ry, before, RS_UP) | held(ry, before, RS_DOWN) | held(-rx, before, RS_LEFT) | held(rx, before, RS_RIGHT);
+			| held(-ry, before, RS_UP) | held(ry, before, RS_DOWN) | held(-rx, before, RS_LEFT) | held(rx, before, RS_RIGHT)
+			| button(pad, FlxGamepadInputID.LEFT_TRIGGER, SH_ZL) | button(pad, FlxGamepadInputID.LEFT_SHOULDER, SH_L)
+			| button(pad, FlxGamepadInputID.RIGHT_SHOULDER, SH_R) | button(pad, FlxGamepadInputID.RIGHT_TRIGGER, SH_ZR);
+	}
+
+	static inline function button(pad:FlxGamepad, key:FlxGamepadInputID, flag:Int):Int
+	{
+		return pad.anyPressed([key]) ? flag : 0;
 	}
 
 	static inline function held(value:Float, before:Int, flag:Int):Int

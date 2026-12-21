@@ -654,6 +654,12 @@ class Sonic3TitleStateV2 extends MusicBeatState
 		var moveDown:Bool = FlxG.keys.justPressed.DOWN || FlxG.keys.justPressed.S;
 		var confirm:Bool = FlxG.keys.justPressed.ENTER || FlxG.keys.justPressed.SPACE || FlxG.keys.justPressed.Z;
 
+		#if SWITCH_BUILD
+		moveUp = moveUp || controls.UI_UP_P;
+		moveDown = moveDown || controls.UI_DOWN_P;
+		confirm = confirm || controls.ACCEPT;
+		#end
+
 		#if (android || SWITCH_BUILD)
 		moveUp = moveUp || MobileControls.upJustPressed;
 		moveDown = moveDown || MobileControls.downJustPressed;

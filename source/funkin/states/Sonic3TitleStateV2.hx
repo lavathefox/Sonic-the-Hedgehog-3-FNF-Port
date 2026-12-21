@@ -101,7 +101,7 @@ class Sonic3TitleStateV2 extends MusicBeatState
 
 		FlxG.sound.play(Paths.sound('segaOpening'));
 
-		#if android
+		#if (android || SWITCH_BUILD)
 		MobileControls.create();
 		MobileControls.setEnabled(false);
 		MobileControls.setVisible(false);
@@ -506,7 +506,7 @@ class Sonic3TitleStateV2 extends MusicBeatState
 
 		selectedIcon.y = PLAYER_Y;
 
-		#if android
+		#if (android || SWITCH_BUILD)
 		MobileControls.addToState(this);
 		MobileControls.setEnabled(true);
 		MobileControls.setVisible(true);
@@ -589,7 +589,7 @@ class Sonic3TitleStateV2 extends MusicBeatState
 			selectedStart = true;
 			canPressStart = false;
 
-			#if android
+			#if (android || SWITCH_BUILD)
 			MobileControls.setEnabled(false);
 			#end
 
@@ -617,7 +617,7 @@ class Sonic3TitleStateV2 extends MusicBeatState
 
 	function goDataSelect():Void
 	{
-		#if android
+		#if (android || SWITCH_BUILD)
 		if (MobileControls.isAttachedTo(this))
 			MobileControls.removeFromState(this);
 		#end
@@ -640,7 +640,7 @@ class Sonic3TitleStateV2 extends MusicBeatState
 			}
 		}
 
-		#if android
+		#if (android || SWITCH_BUILD)
 		MobileControls.update();
 		#end
 
@@ -654,7 +654,7 @@ class Sonic3TitleStateV2 extends MusicBeatState
 		var moveDown:Bool = FlxG.keys.justPressed.DOWN || FlxG.keys.justPressed.S;
 		var confirm:Bool = FlxG.keys.justPressed.ENTER || FlxG.keys.justPressed.SPACE || FlxG.keys.justPressed.Z;
 
-		#if android
+		#if (android || SWITCH_BUILD)
 		moveUp = moveUp || MobileControls.upJustPressed;
 		moveDown = moveDown || MobileControls.downJustPressed;
 		confirm = confirm || MobileControls.aJustPressed;
@@ -671,7 +671,7 @@ class Sonic3TitleStateV2 extends MusicBeatState
 
 	override public function destroy():Void
 	{
-		#if android
+		#if (android || SWITCH_BUILD)
 		if (MobileControls.isAttachedTo(this))
 			MobileControls.removeFromState(this);
 		#end

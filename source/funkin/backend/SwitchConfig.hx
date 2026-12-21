@@ -17,6 +17,7 @@ class SwitchConfig
 	public static var stickRelease(default, null):Float = 0.35;
 	public static var sticksPlayNotes(default, null):Bool = true;
 	public static var rightStickNavigates(default, null):Bool = true;
+	public static var shouldersPlayNotes(default, null):Bool = true;
 	public static var nintendoMenuButtons(default, null):Bool = true;
 	public static var framerate(default, null):Int = 60;
 	public static var hideCursor(default, null):Bool = true;
@@ -80,6 +81,7 @@ class SwitchConfig
 		if (stickDeadZone > stickRelease) stickDeadZone = stickRelease;
 		sticksPlayNotes = readBool(data, "sticksPlayNotes", sticksPlayNotes);
 		rightStickNavigates = readBool(data, "rightStickNavigates", rightStickNavigates);
+		shouldersPlayNotes = readBool(data, "shouldersPlayNotes", shouldersPlayNotes);
 		nintendoMenuButtons = readBool(data, "nintendoMenuButtons", nintendoMenuButtons);
 		framerate = Std.int(readFloat(data, "framerate", framerate, 30, 120));
 		hideCursor = readBool(data, "hideCursor", hideCursor);

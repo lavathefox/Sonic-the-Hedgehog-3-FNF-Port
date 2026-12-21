@@ -117,7 +117,7 @@ class Controls
 			};
 			if (active) return true;
 		}
-		return false;
+		return SwitchPad.extra(action, state);
 	}
 
 	private function query(action:String, state:Int):Bool

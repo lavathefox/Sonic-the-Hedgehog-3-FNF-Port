@@ -34,9 +34,9 @@ typedef HudSlot =
 
 class DataSelectState extends MusicBeatState
 {
-	static inline var SONG_ID:String = 'too-slow';
+	static inline var SONG_ID:String = 'too-slow-new';
 	static inline var SECRET_SONG_ID:String = 'uncontrolled-infinity';
-	static inline var SECRET_SONG_DIFFICULTY:String = 'Hard';
+	static inline var SECRET_SONG_DIFFICULTY:String = 'Normal';
 
 	static inline var SAVE_COUNT:Int = 8;
 

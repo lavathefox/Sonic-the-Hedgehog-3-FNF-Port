@@ -1,0 +1,14 @@
+{
+	"layout": "positional",
+	"stickDeadZone": 0.2,
+	"stickPress": 0.55,
+	"stickRelease": 0.35,
+	"sticksPlayNotes": true,
+	"rightStickNavigates": true,
+	"shouldersPlayNotes": true,
+	"nintendoMenuButtons": true,
+	"framerate": 60,
+	"hideCursor": true,
+	"memoryCheckSeconds": 15,
+	"memoryLimitMB": 700
+}

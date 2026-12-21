@@ -390,6 +390,9 @@ class Main extends Sprite
             Sonic3Storage.syncBundledMods();
         else
             useAppStorage();
+        #elseif SWITCH_BUILD
+        if (Sonic3Storage.ensureFolders(true))
+            Sonic3Storage.syncBundledMods();
         #elseif ios
         useAppStorage();
         #end

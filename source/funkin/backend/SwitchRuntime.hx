@@ -25,6 +25,7 @@ class SwitchRuntime
 		}
 		#if SWITCH_BUILD
 		SwitchPad.applyBinds(true);
+		NXPad.init();
 		#end
 		limitFramerate();
 		hideCursor();

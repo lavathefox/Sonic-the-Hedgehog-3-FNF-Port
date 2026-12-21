@@ -18,8 +18,10 @@ class Sonic3Storage
 	{
 		#if android
 		return '/storage/emulated/0/' + FOLDER_NAME + '/';
+		#elseif SWITCH_BUILD
+		return PlatformUtil.DATA_DIR + '/';
 		#elseif ios
-        return haxe.io.Path.addTrailingSlash(lime.system.System.documentsDirectory);
+    return haxe.io.Path.addTrailingSlash(lime.system.System.documentsDirectory);
 		#elseif sys
 		return Sys.getCwd();
 		#else
@@ -27,7 +29,6 @@ class Sonic3Storage
 		#end
 	}
 
-	/** Mods folder, always ending with "/". */
 	public static function getModsFolder():String
 	{
 		return getRoot() + 'mods/';
@@ -68,7 +69,7 @@ class Sonic3Storage
 
 	public static function ensureFolders(useAsWorkingDirectory:Bool = false):Bool
 	{
-		#if (android && sys)
+		#if ((android || SWITCH_BUILD) && sys)
 		try
 		{
 			createDirectory(getRoot());
@@ -99,7 +100,7 @@ class Sonic3Storage
 
 	public static function copyBundledMods(overwrite:Bool = false):Int
 	{
-		#if (android && sys)
+		#if ((android || SWITCH_BUILD) && sys)
 		var copied:Int = 0;
 		var listed:Int = 0;
 		var problems:Array<String> = [];
@@ -201,7 +202,7 @@ class Sonic3Storage
 	
 	public static function syncBundledMods():Int
 	{
-		#if (android && sys)
+		#if ((android || SWITCH_BUILD) && sys)
 		if (!ensureFolders())
 			return 0;
 
@@ -222,7 +223,6 @@ class Sonic3Storage
 
 		var revisionChanged:Bool = current != BUNDLE_REVISION;
 
-		// Same revision and the mods folder already has files: nothing to do.
 		if (!revisionChanged && !isModsFolderEmpty())
 			return 0;
 

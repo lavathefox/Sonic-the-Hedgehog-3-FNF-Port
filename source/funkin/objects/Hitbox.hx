@@ -7,7 +7,7 @@ import flixel.util.FlxColor;
 import flixel.util.FlxGradient;
 import openfl.display.BitmapData;
 import openfl.geom.Rectangle;
-#if android
+#if (android || SWITCH_BUILD)
 import backend.MobileControls;
 #end
 
@@ -227,7 +227,7 @@ class Hitbox extends FlxSpriteGroup
         for (touch in FlxG.touches.list)
         {
             if (!touch.pressed) continue;
-            #if android
+            #if (android || SWITCH_BUILD)
             if (MobileControls.isReservedTouch(touch)) continue;
             #end
             var lane = getLaneAt(touch.screenX, touch.screenY);

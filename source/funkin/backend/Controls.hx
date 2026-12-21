@@ -106,6 +106,9 @@ class Controls
 
 	private function checkGamepad(action:String, state:Int):Bool
 	{
+		#if SWITCH_BUILD
+		if (NXPad.ready) return NXPad.check(gamepadKeys(action), action, state);
+		#end
 		if (FlxG.gamepads == null) return false;
 		for (key in gamepadKeys(action))
 		{

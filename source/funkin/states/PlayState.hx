@@ -794,7 +794,7 @@ class PlayState extends MusicBeatState
 		splash.alpha = 0.000001; //cant make it invisible or it won't allow precaching
 
 		super.create();
-		#if android
+		#if (android || SWITCH_BUILD)
 		MobileControls.create();
 		MobileControls.addToState(this);
 		MobileControls.setEnabled(true);
@@ -1855,7 +1855,7 @@ class PlayState extends MusicBeatState
 
 		super.update(elapsed);
 
-		#if android
+		#if (android || SWITCH_BUILD)
 		MobileControls.update();
 		#end
 

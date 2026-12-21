@@ -103,6 +103,7 @@
         <assets path="example_mods" rename="mods" embed="false" type="template" if="desktop" unless="mac" />
         <assets path="example_mods" rename="mods" embed="false" if="mac" />
         <assets path="example_mods" rename="mods" embed="false" if="android" />
+        <assets path="example_mods" rename="mods" embed="false" if="switch" />
         <assets path="list.txt" rename="modsList.txt" />
     </section>
     <section if="desktop">

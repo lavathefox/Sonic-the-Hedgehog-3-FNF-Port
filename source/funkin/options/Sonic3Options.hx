@@ -77,22 +77,22 @@ class Sonic3Options extends MusicBeatState
 		if (isMoving)
 			return;
 
-		if (FlxG.keys.justPressed.UP || FlxG.keys.justPressed.W || MobileControls.upJustPressed)
+		if (controls.UI_UP_P || FlxG.keys.justPressed.UP || FlxG.keys.justPressed.W || MobileControls.upJustPressed)
 		{
 			changeCategory(-1);
 		}
-		else if (FlxG.keys.justPressed.DOWN || FlxG.keys.justPressed.S || MobileControls.downJustPressed)
+		else if (controls.UI_DOWN_P || FlxG.keys.justPressed.DOWN || FlxG.keys.justPressed.S || MobileControls.downJustPressed)
 		{
 			changeCategory(1);
 		}
-		else if (FlxG.keys.justPressed.ENTER ||
+		else if (controls.ACCEPT || FlxG.keys.justPressed.ENTER ||
 			FlxG.keys.justPressed.SPACE ||
 			FlxG.keys.justPressed.Z ||
 			MobileControls.aJustPressed)
 		{
 			selectCategory();
 		}
-		else if (FlxG.keys.justPressed.ESCAPE ||
+		else if (controls.BACK || FlxG.keys.justPressed.ESCAPE ||
 			FlxG.keys.justPressed.BACKSPACE ||
 			MobileControls.bJustPressed)
 		{

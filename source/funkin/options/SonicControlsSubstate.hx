@@ -887,15 +887,36 @@ class SonicControlsSubstate extends MusicBeatSubstate
 
 			if (keyPressed == FlxGamepadInputID.NONE ||
 				keyPressed == FlxGamepadInputID.BACK ||
-				keyPressed == FlxGamepadInputID.B)
+				keyPressed == #if SWITCH_BUILD backend.SwitchPad.map(FlxGamepadInputID.B) #else FlxGamepadInputID.B #end)
 				return;
 
 			setGamepadBind(keyPressed);
 		}
 	}
 
+	function padPressed(key:FlxGamepadInputID):Bool
+	{
+		#if SWITCH_BUILD
+		return backend.NXPad.pressed(backend.SwitchPad.map(key));
+		#else
+		return FlxG.gamepads.anyPressed(key);
+		#end
+	}
+
+	function padJustPressed(key:FlxGamepadInputID):Bool
+	{
+		#if SWITCH_BUILD
+		return backend.NXPad.justPressed(backend.SwitchPad.map(key));
+		#else
+		return FlxG.gamepads.anyJustPressed(key);
+		#end
+	}
+
 	function getPressedGamepadButton():FlxGamepadInputID
 	{
+		#if SWITCH_BUILD
+		return backend.NXPad.firstJustPressed();
+		#else
 		for (i in 0...FlxG.gamepads.numActiveGamepads)
 		{
 			var gamepad:FlxGamepad = FlxG.gamepads.getByID(i);
@@ -910,12 +931,13 @@ class SonicControlsSubstate extends MusicBeatSubstate
 		}
 
 		return FlxGamepadInputID.NONE;
+		#end
 	}
 
 	function updateBinding(elapsed:Float):Void
 	{
 		if (FlxG.keys.pressed.ESCAPE ||
-			FlxG.gamepads.anyPressed(FlxGamepadInputID.B) ||
+			padPressed(FlxGamepadInputID.B) ||
 			MobileControls.bPressed)
 		{
 			holdingEsc += elapsed;
@@ -932,7 +954,7 @@ class SonicControlsSubstate extends MusicBeatSubstate
 		holdingEsc = 0;
 
 		if (FlxG.keys.pressed.BACKSPACE ||
-			FlxG.gamepads.anyPressed(FlxGamepadInputID.BACK))
+			padPressed(FlxGamepadInputID.BACK))
 		{
 			holdingBackspace += elapsed;
 
@@ -972,7 +994,7 @@ class SonicControlsSubstate extends MusicBeatSubstate
 		}
 
 		if (FlxG.keys.justPressed.ESCAPE ||
-			FlxG.gamepads.anyJustPressed(FlxGamepadInputID.B) ||
+			padJustPressed(FlxGamepadInputID.B) ||
 			MobileControls.bJustPressed)
 		{
 			closeControls();
@@ -980,15 +1002,15 @@ class SonicControlsSubstate extends MusicBeatSubstate
 		}
 
 		if (FlxG.keys.justPressed.CONTROL ||
-			FlxG.gamepads.anyJustPressed(FlxGamepadInputID.LEFT_SHOULDER) ||
-			FlxG.gamepads.anyJustPressed(FlxGamepadInputID.RIGHT_SHOULDER))
+			padJustPressed(FlxGamepadInputID.LEFT_SHOULDER) ||
+			padJustPressed(FlxGamepadInputID.RIGHT_SHOULDER))
 		{
 			swapMode();
 		}
 		else if (FlxG.keys.justPressed.LEFT ||
 			FlxG.keys.justPressed.RIGHT ||
-			FlxG.gamepads.anyJustPressed(FlxGamepadInputID.DPAD_LEFT) ||
-			FlxG.gamepads.anyJustPressed(FlxGamepadInputID.DPAD_RIGHT) ||
+			padJustPressed(FlxGamepadInputID.DPAD_LEFT) ||
+			padJustPressed(FlxGamepadInputID.DPAD_RIGHT) ||
 			MobileControls.leftJustPressed ||
 			MobileControls.rightJustPressed)
 		{
@@ -996,14 +1018,14 @@ class SonicControlsSubstate extends MusicBeatSubstate
 		}
 		else if (FlxG.keys.justPressed.UP ||
 			FlxG.keys.justPressed.W ||
-			FlxG.gamepads.anyJustPressed(FlxGamepadInputID.DPAD_UP) ||
+			padJustPressed(FlxGamepadInputID.DPAD_UP) ||
 			MobileControls.upJustPressed)
 		{
 			changeSelection(-1);
 		}
 		else if (FlxG.keys.justPressed.DOWN ||
 			FlxG.keys.justPressed.S ||
-			FlxG.gamepads.anyJustPressed(FlxGamepadInputID.DPAD_DOWN) ||
+			padJustPressed(FlxGamepadInputID.DPAD_DOWN) ||
 			MobileControls.downJustPressed)
 		{
 			changeSelection(1);
@@ -1011,8 +1033,8 @@ class SonicControlsSubstate extends MusicBeatSubstate
 		else if (FlxG.keys.justPressed.ENTER ||
 			FlxG.keys.justPressed.SPACE ||
 			FlxG.keys.justPressed.Z ||
-			FlxG.gamepads.anyJustPressed(FlxGamepadInputID.A) ||
-			FlxG.gamepads.anyJustPressed(FlxGamepadInputID.START) ||
+			padJustPressed(FlxGamepadInputID.A) ||
+			padJustPressed(FlxGamepadInputID.START) ||
 			MobileControls.aJustPressed)
 		{
 			beginBinding();

@@ -83,6 +83,9 @@ ishidden = false
 toggledDebugMenu = false
 camOffsetTimer = camOffsetTimer or 0
 
+-- Set to true by the HUD script once the death sequence has started
+tailsDead = false
+
 local radiusH = hitboxheight / 2
 local radiusW = hitboxwidth / 2
 local spread = radiusW - 1
@@ -108,6 +111,18 @@ local loopPhase = 0
 local loopDir = 1
 local loopArmed = true
 local prevX = 0
+
+-- Void death settings
+local voidTrigger = 120   -- dies after falling this many pixels below the last ground, if nothing is below
+local voidReach = 1500   -- how far below the feet to look for ground
+local voidCheckEvery = 3 -- frames between ground checks while falling
+local voidTimer = 0
+local lastGroundY = 0
+local voidY = nil        -- backstop: fixed Y of the level bottom (nil = automatic)
+local voidDepth = 500    -- backstop: pixels below the lowest ground ever touched
+local lowestGround = nil
+local safeX, safeY = 0, 0
+local dying = false
 
 local inp = {}
 local jumpFrames = {5, 1, 2, 5, 3, 5, 4, 5}
@@ -520,6 +535,51 @@ local function updateLoopLayer()
     prevX = posX
 end
 
+-- Detects a fall into a pit and triggers the HUD death
+local function checkVoid()
+    if isonground then
+        -- Remember the last position with both feet on the ground (practice respawn)
+        if footA and footB then safeX, safeY = posX, posY end
+        lowestGround = math.max(lowestGround or posY, posY)
+        lastGroundY = posY
+        voidTimer = 0
+        return
+    end
+
+    if Yspeed <= 0 then return end
+
+    local inVoid = false
+
+    -- Main rule: fell voidTrigger px below the last ground AND there is no ground below
+    if posY > lastGroundY + voidTrigger then
+        voidTimer = voidTimer - 1
+        if voidTimer <= 0 then
+            voidTimer = voidCheckEvery
+            senseFeet(0, 1, voidReach)
+            if terrainFound ~= true then inVoid = true end
+        end
+    end
+
+    -- Backstop: fell too far below any ground ever touched
+    local limit = voidY or ((lowestGround or posY) + voidDepth)
+    if posY - radiusH > limit then inVoid = true end
+
+    if not inVoid then return end
+
+    if practiceMode then
+        -- Psych never calls onGameOver in practice mode, so respawn instead
+        posX, posY = safeX, safeY
+        Xspeed, Yspeed = 0, 0
+        angleDeg = 0
+        return
+    end
+
+    dying = true
+    camerafollowplayer = false
+    setOnScripts('voidDeath', true) -- makes the HUD skip the ring shield
+    setProperty('health', 0)        -- triggers the HUD's onGameOver
+end
+
 local function placeSprites()
     if isonground and math.abs(angleDeg) >= 22.5 then
         visualAngle = angleDeg
@@ -764,6 +824,10 @@ function onCreate()
     posY = getMidpointY(player) + spriteDrop
     prevX = posX
 
+    lowestGround = posY
+    lastGroundY = posY
+    safeX, safeY = posX, posY
+
     makeLuaSprite(player .. 'mainhitbox', '', posX - radiusW, posY - radiusH)
     makeGraphic(player .. 'mainhitbox', hitboxwidth, hitboxheight, 'FFFF84')
     setProperty(player .. 'mainhitbox.alpha', colalpha)
@@ -774,6 +838,12 @@ end
 
 function onUpdate(elapsed)
     if not ready then return end
+
+    -- Stop all physics once the HUD death (or a void death) has started
+    if tailsDead == true or dying then
+        camerafollowplayer = false
+        return
+    end
 
     readInput()
 
@@ -792,6 +862,7 @@ function onUpdate(elapsed)
     end
 
     updateLoopLayer()
+    checkVoid()
     updateLook()
     updateShield()
     updateAnimation()

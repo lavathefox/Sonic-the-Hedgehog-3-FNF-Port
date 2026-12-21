@@ -215,6 +215,7 @@ class Main extends Sprite
         FlxG.keys.preventDefaultKeys = [TAB];
         #if (DISCORD_ALLOWED && !html5)
         DiscordClient.prepare();
+        SwitchRuntime.init();
         #end
     }
 

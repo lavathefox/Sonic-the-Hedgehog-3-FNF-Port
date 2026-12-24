@@ -41,6 +41,8 @@
         <set name="LIME_CAIRO" value="0" />
         <set name="LIME_OPENGL" value="1" />
 
+        <classpath name="source/external/switch" />
+
         <haxelib name="hx_libnx" />
 
         <config:switch libs="lua5.1" if="LUA_ALLOWED" />
